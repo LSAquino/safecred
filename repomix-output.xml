@@ -1,0 +1,4950 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+src/
+  hooks/
+    useAuth.tsx
+  navigation/
+    AppStack.tsx
+    AuthStack.tsx
+    RootNavigator.tsx
+  screens/
+    Auth/
+      LoginScreen.tsx
+    Clientes/
+      CadastroClienteScreen.tsx
+      ClientesScreen.tsx
+    Dashboard/
+      DashboardScreen.tsx
+    Emprestimos/
+      EmprestimosScreen.tsx
+      ListaEmprestimosScreen.tsx
+      SimuladorScreen.tsx
+    Parcelas/
+      BaixaParcelasScreen.tsx
+      ParcelasScreen.tsx
+  services/
+    supabase.ts
+  types/
+    database.ts
+supabase/
+  migrations/
+    20260729_rls_policies_and_rpc.sql
+.env.example
+.gitignore
+app.json
+App.tsx
+babel.config.js
+package.json
+README.md
+tsconfig.json
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="src/hooks/useAuth.tsx">
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import type { Session } from "@supabase/supabase-js";
+import { supabase } from "@/services/supabase";
+import type { Perfil } from "@/types/database";
+
+interface AuthContextValue {
+  session: Session | null;
+  perfil: Perfil | null;
+  carregando: boolean;
+  sair: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue>({
+  session: null,
+  perfil: null,
+  carregando: true,
+  sair: async () => {},
+});
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [perfil, setPerfil] = useState<Perfil | null>(null);
+  const [carregando, setCarregando] = useState(true);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_evento, novaSessao) => {
+      setSession(novaSessao);
+    });
+
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    // Busca o perfil (role + filial_id) sempre que a sessão mudar.
+    // É esse perfil que decide se o usuário cai na visão Admin ou Operador.
+    async function buscarPerfil() {
+      if (!session?.user?.id) {
+        setPerfil(null);
+        setCarregando(false);
+        return;
+      }
+      const { data, error } = await supabase
+        .from("perfis")
+        .select("*")
+        .eq("id", session.user.id)
+        .single();
+
+      if (error) {
+        console.warn("[useAuth] erro ao buscar perfil:", error.message);
+      }
+      setPerfil(data ?? null);
+      setCarregando(false);
+    }
+    buscarPerfil();
+  }, [session]);
+
+  async function sair() {
+    await supabase.auth.signOut();
+  }
+
+  return (
+    <AuthContext.Provider value={{ session, perfil, carregando, sair }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  return useContext(AuthContext);
+}
+</file>
+
+<file path="src/navigation/AppStack.tsx">
+import React from "react";
+import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { useAuth } from "@/hooks/useAuth";
+
+import { DashboardScreen } from "@/screens/Dashboard/DashboardScreen";
+import { ClientesScreen } from "@/screens/Clientes/ClientesScreen";
+import { CadastroClienteScreen } from "@/screens/Clientes/CadastroClienteScreen";
+import { ListaEmprestimosScreen } from "@/screens/Emprestimos/ListaEmprestimosScreen";
+import { SimuladorScreen } from "@/screens/Emprestimos/SimuladorScreen";
+import { BaixaParcelasScreen } from "@/screens/Parcelas/BaixaParcelasScreen";
+
+export type AppTabParamList = {
+  Dashboard: undefined;
+  ClientesStack: undefined;
+  EmprestimosStack: undefined;
+  Cobranca: undefined;
+};
+
+export type ClientesStackParamList = {
+  ClientesLista: undefined;
+  CadastroCliente: undefined;
+};
+
+export type EmprestimosStackParamList = {
+  ListaEmprestimos: undefined;
+  SimuladorEmprestimo: undefined;
+};
+
+const Tab = createBottomTabNavigator<AppTabParamList>();
+const ClientesNav = createNativeStackNavigator<ClientesStackParamList>();
+const EmprestimosNav = createNativeStackNavigator<EmprestimosStackParamList>();
+
+function ClientesStackNavigator() {
+  return (
+    <ClientesNav.Navigator screenOptions={{ headerShown: false }}>
+      <ClientesNav.Screen name="ClientesLista" component={ClientesScreen} />
+      <ClientesNav.Screen
+        name="CadastroCliente"
+        component={CadastroClienteScreen}
+        options={{ headerShown: true, title: "Novo Cliente" }}
+      />
+    </ClientesNav.Navigator>
+  );
+}
+
+function EmprestimosStackNavigator() {
+  return (
+    <EmprestimosNav.Navigator screenOptions={{ headerShown: false }}>
+      <EmprestimosNav.Screen name="ListaEmprestimos" component={ListaEmprestimosScreen} />
+      <EmprestimosNav.Screen
+        name="SimuladorEmprestimo"
+        component={SimuladorScreen}
+        options={{ headerShown: true, title: "Simulador & Novo Contrato" }}
+      />
+    </EmprestimosNav.Navigator>
+  );
+}
+
+export function AppStack() {
+  const { perfil } = useAuth();
+  const isAdmin = perfil?.role === "ADMIN";
+
+  return (
+    <Tab.Navigator
+      screenOptions={{
+        headerShown: true,
+        tabBarActiveTintColor: "#1E3A8A",
+        tabBarInactiveTintColor: "#64748B",
+        tabBarStyle: {
+          paddingBottom: 6,
+          paddingTop: 6,
+          height: 60,
+        },
+        tabBarLabelStyle: {
+          fontSize: 12,
+          fontWeight: "600",
+        },
+      }}
+    >
+      <Tab.Screen
+        name="Dashboard"
+        component={DashboardScreen}
+        options={{ title: "Dashboard" }}
+      />
+      <Tab.Screen
+        name="ClientesStack"
+        component={ClientesStackNavigator}
+        options={{ title: "Clientes", headerShown: false }}
+      />
+      <Tab.Screen
+        name="EmprestimosStack"
+        component={EmprestimosStackNavigator}
+        options={{ title: "Empréstimos", headerShown: false }}
+      />
+      <Tab.Screen
+        name="Cobranca"
+        component={BaixaParcelasScreen}
+        options={{ title: "Cobrança" }}
+      />
+    </Tab.Navigator>
+  );
+}
+</file>
+
+<file path="src/navigation/AuthStack.tsx">
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { LoginScreen } from "@/screens/Auth/LoginScreen";
+
+export type AuthStackParamList = {
+  Login: undefined;
+  // RecuperarSenha: undefined; // TODO: tela de recuperação de senha
+};
+
+const Stack = createNativeStackNavigator<AuthStackParamList>();
+
+export function AuthStack() {
+  return (
+    <Stack.Navigator screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="Login" component={LoginScreen} />
+    </Stack.Navigator>
+  );
+}
+</file>
+
+<file path="src/navigation/RootNavigator.tsx">
+import { NavigationContainer } from "@react-navigation/native";
+import { View, ActivityIndicator } from "react-native";
+import { useAuth } from "@/hooks/useAuth";
+import { AuthStack } from "@/navigation/AuthStack";
+import { AppStack } from "@/navigation/AppStack";
+
+export function RootNavigator() {
+  const { session, carregando } = useAuth();
+
+  if (carregando) {
+    return (
+      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  return (
+    <NavigationContainer>
+      {session ? <AppStack /> : <AuthStack />}
+    </NavigationContainer>
+  );
+}
+</file>
+
+<file path="src/screens/Auth/LoginScreen.tsx">
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  SafeAreaView,
+  ScrollView,
+  Alert,
+  Modal,
+  ActivityIndicator,
+} from "react-native";
+import { supabase } from "@/services/supabase";
+
+export function LoginScreen() {
+  const [emailOuCpf, setEmailOuCpf] = useState("");
+  const [senha, setSenha] = useState("");
+  const [mostrarSenha, setMostrarSenha] = useState(false);
+  const [carregando, setCarregando] = useState(false);
+
+  // Perfil simulado para demonstração de fluxo (Matriz vs Filial)
+  const [perfilSimulado, setPerfilSimulado] = useState<"ADMIN" | "OPERADOR">("OPERADOR");
+
+  // Modal de Recuperação de Senha
+  const [modalEsqueciSenhaVisible, setModalEsqueciSenhaVisible] = useState(false);
+  const [emailRecuperacao, setEmailRecuperacao] = useState("");
+  const [enviandoRecuperacao, setEnviandoRecuperacao] = useState(false);
+
+  async function handleLogin() {
+    if (!emailOuCpf || !senha) {
+      Alert.alert("Atenção", "Por favor, preencha o e-mail/CPF e a senha.");
+      return;
+    }
+
+    setCarregando(true);
+    try {
+      // TODO: Integrar Supabase (Caso seja CPF, resolver CPF -> E-mail antes do signInWithPassword)
+      const { error } = await supabase.auth.signInWithPassword({
+        email: emailOuCpf,
+        password: senha,
+      });
+
+      if (error) {
+        Alert.alert("Erro ao entrar", error.message);
+      }
+    } catch (err: any) {
+      Alert.alert("Erro de Conexão", err.message || "Não foi possível conectar ao servidor.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  async function handleRecuperarSenha() {
+    if (!emailRecuperacao) {
+      Alert.alert("Atenção", "Informe seu e-mail para receber as instruções.");
+      return;
+    }
+
+    setEnviandoRecuperacao(true);
+    try {
+      // TODO: Integrar Supabase resetPasswordForEmail
+      const { error } = await supabase.auth.resetPasswordForEmail(emailRecuperacao);
+      if (error) {
+        Alert.alert("Erro", error.message);
+      } else {
+        Alert.alert("Sucesso", "Link de redefinição de senha enviado para o e-mail informado!");
+        setModalEsqueciSenhaVisible(false);
+        setEmailRecuperacao("");
+      }
+    } catch (err: any) {
+      Alert.alert("Erro", "Falha ao enviar e-mail de redefinição.");
+    } finally {
+      setEnviandoRecuperacao(false);
+    }
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        {/* Header Corporativo */}
+        <View style={styles.headerContainer}>
+          <View style={styles.logoBadge}>
+            <Text style={styles.logoTexto}>EX</Text>
+          </View>
+          <Text style={styles.empresaTitulo}>EMPRESA X</Text>
+          <Text style={styles.empresaSubtitulo}>Sistema Integrado de Gestão de Empréstimos</Text>
+        </View>
+
+        {/* Card Principal de Login */}
+        <View style={styles.cardLogin}>
+          <Text style={styles.cardHeaderTitle}>Acessar Conta</Text>
+          <Text style={styles.cardHeaderSub}>Informe suas credenciais para continuar</Text>
+
+          {/* Seleção rápida de Perfil para testes de UI/UX */}
+          <View style={styles.selectorPerfilContainer}>
+            <Text style={styles.labelContexto}>Contexto de Login (Simulação):</Text>
+            <View style={styles.botoesPerfilGroup}>
+              <TouchableOpacity
+                style={[
+                  styles.btnPerfilOpcao,
+                  perfilSimulado === "OPERADOR" && styles.btnPerfilOpcaoAtivo,
+                ]}
+                onPress={() => setPerfilSimulado("OPERADOR")}
+              >
+                <Text
+                  style={[
+                    styles.textPerfilOpcao,
+                    perfilSimulado === "OPERADOR" && styles.textPerfilOpcaoAtivo,
+                  ]}
+                >
+                  Filial Y (Vendedor)
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.btnPerfilOpcao,
+                  perfilSimulado === "ADMIN" && styles.btnPerfilOpcaoAtivo,
+                ]}
+                onPress={() => setPerfilSimulado("ADMIN")}
+              >
+                <Text
+                  style={[
+                    styles.textPerfilOpcao,
+                    perfilSimulado === "ADMIN" && styles.textPerfilOpcaoAtivo,
+                  ]}
+                >
+                  Matriz X (Admin)
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Form Inputs */}
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>E-mail ou CPF</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Digite seu e-mail ou CPF"
+              placeholderTextColor="#94A3B8"
+              autoCapitalize="none"
+              keyboardType="email-address"
+              value={emailOuCpf}
+              onChangeText={setEmailOuCpf}
+            />
+          </View>
+
+          <View style={styles.inputGroup}>
+            <View style={styles.labelSenhaRow}>
+              <Text style={styles.inputLabel}>Senha de Acesso</Text>
+              <TouchableOpacity onPress={() => setModalEsqueciSenhaVisible(true)}>
+                <Text style={styles.textEsqueciSenha}>Esqueceu a senha?</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.inputSenhaWrapper}>
+              <TextInput
+                style={styles.inputSenha}
+                placeholder="••••••••"
+                placeholderTextColor="#94A3B8"
+                secureTextEntry={!mostrarSenha}
+                value={senha}
+                onChangeText={setSenha}
+              />
+              <TouchableOpacity
+                style={styles.btnMostrarSenha}
+                onPress={() => setMostrarSenha(!mostrarSenha)}
+              >
+                <Text style={styles.btnMostrarSenhaTexto}>{mostrarSenha ? "Ocultar" : "Ver"}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Botão de Entrar */}
+          <TouchableOpacity
+            style={[styles.btnEntrar, carregando && styles.btnEntrarDesabilitado]}
+            onPress={handleLogin}
+            disabled={carregando}
+            activeOpacity={0.8}
+          >
+            {carregando ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.btnEntrarTexto}>ENTRAR NO SISTEMA</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+
+        {/* Footer Institucional */}
+        <View style={styles.footerInfo}>
+          <Text style={styles.footerText}>Conexão Criptografada SSL / RLS Ativo</Text>
+          <Text style={styles.footerVersion}>v1.0.0 — Matriz Empresa X</Text>
+        </View>
+      </ScrollView>
+
+      {/* Modal de Recuperação de Senha */}
+      <Modal
+        visible={modalEsqueciSenhaVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModalEsqueciSenhaVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitulo}>Recuperação de Senha</Text>
+            <Text style={styles.modalSub}>
+              Insira o e-mail cadastrado na Empresa X para receber o link de redefinição.
+            </Text>
+
+            <TextInput
+              style={styles.inputModal}
+              placeholder="seu.email@empresax.com.br"
+              placeholderTextColor="#94A3B8"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              value={emailRecuperacao}
+              onChangeText={setEmailRecuperacao}
+            />
+
+            <View style={styles.modalBotoesRow}>
+              <TouchableOpacity
+                style={styles.btnModalCancelar}
+                onPress={() => setModalEsqueciSenhaVisible(false)}
+              >
+                <Text style={styles.btnModalCancelarTexto}>Cancelar</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.btnModalEnviar}
+                onPress={handleRecuperarSenha}
+                disabled={enviandoRecuperacao}
+              >
+                {enviandoRecuperacao ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={styles.btnModalEnviarTexto}>Enviar E-mail</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#0F172A", // Dark Slate Blue corporativo
+  },
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+    paddingHorizontal: 24,
+    paddingVertical: 32,
+  },
+  headerContainer: {
+    alignItems: "center",
+    marginBottom: 32,
+  },
+  logoBadge: {
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+    backgroundColor: "#2563EB",
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 12,
+    elevation: 4,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+  },
+  logoTexto: {
+    color: "#FFFFFF",
+    fontSize: 26,
+    fontWeight: "900",
+    letterSpacing: 1,
+  },
+  empresaTitulo: {
+    color: "#FFFFFF",
+    fontSize: 24,
+    fontWeight: "800",
+    letterSpacing: 1.5,
+  },
+  empresaSubtitulo: {
+    color: "#94A3B8",
+    fontSize: 13,
+    marginTop: 4,
+    textAlign: "center",
+  },
+  cardLogin: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 24,
+    elevation: 6,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 10,
+  },
+  cardHeaderTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#1E293B",
+  },
+  cardHeaderSub: {
+    fontSize: 13,
+    color: "#64748B",
+    marginTop: 2,
+    marginBottom: 20,
+  },
+  selectorPerfilContainer: {
+    backgroundColor: "#F8FAFC",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  labelContexto: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#475569",
+    marginBottom: 8,
+  },
+  botoesPerfilGroup: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  btnPerfilOpcao: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+  },
+  btnPerfilOpcaoAtivo: {
+    backgroundColor: "#1E3A8A",
+    borderColor: "#1E3A8A",
+  },
+  textPerfilOpcao: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#475569",
+  },
+  textPerfilOpcaoAtivo: {
+    color: "#FFFFFF",
+  },
+  inputGroup: {
+    marginBottom: 16,
+  },
+  inputLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#334155",
+    marginBottom: 6,
+  },
+  input: {
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: "#0F172A",
+  },
+  labelSenhaRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 6,
+  },
+  textEsqueciSenha: {
+    fontSize: 12,
+    color: "#2563EB",
+    fontWeight: "600",
+  },
+  inputSenhaWrapper: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 10,
+  },
+  inputSenha: {
+    flex: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: "#0F172A",
+  },
+  btnMostrarSenha: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  btnMostrarSenhaTexto: {
+    fontSize: 12,
+    color: "#64748B",
+    fontWeight: "600",
+  },
+  btnEntrar: {
+    backgroundColor: "#1E3A8A",
+    borderRadius: 10,
+    paddingVertical: 15,
+    alignItems: "center",
+    marginTop: 8,
+    elevation: 2,
+  },
+  btnEntrarDesabilitado: {
+    backgroundColor: "#94A3B8",
+  },
+  btnEntrarTexto: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "700",
+    letterSpacing: 0.8,
+  },
+  footerInfo: {
+    marginTop: 28,
+    alignItems: "center",
+  },
+  footerText: {
+    color: "#64748B",
+    fontSize: 12,
+  },
+  footerVersion: {
+    color: "#475569",
+    fontSize: 11,
+    marginTop: 2,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.75)",
+    justifyContent: "center",
+    paddingHorizontal: 24,
+  },
+  modalContent: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 24,
+    elevation: 10,
+  },
+  modalTitulo: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: "#0F172A",
+    marginBottom: 6,
+  },
+  modalSub: {
+    fontSize: 13,
+    color: "#64748B",
+    marginBottom: 16,
+    lineHeight: 18,
+  },
+  inputModal: {
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: "#0F172A",
+    marginBottom: 20,
+  },
+  modalBotoesRow: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 12,
+  },
+  btnModalCancelar: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+  },
+  btnModalCancelarTexto: {
+    color: "#64748B",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  btnModalEnviar: {
+    backgroundColor: "#1E3A8A",
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 8,
+  },
+  btnModalEnviarTexto: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+});
+</file>
+
+<file path="src/screens/Clientes/CadastroClienteScreen.tsx">
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  SafeAreaView,
+  ScrollView,
+  Alert,
+  ActivityIndicator,
+} from "react-native";
+import { supabase } from "@/services/supabase";
+
+export function CadastroClienteScreen({ navigation }: any) {
+  const [salvando, setSalvando] = useState(false);
+
+  // Form State - Dados Pessoais
+  const [nome, setNome] = useState("");
+  const [cpfCnpj, setCpfCnpj] = useState("");
+  const [rg, setRg] = useState("");
+  const [dataNascimento, setDataNascimento] = useState("");
+  const [rendaMensal, setRendaMensal] = useState("");
+
+  // Form State - Contato & Endereço
+  const [telefone, setTelefone] = useState("");
+  const [email, setEmail] = useState("");
+  const [cep, setCep] = useState("");
+  const [endereco, setEndereco] = useState("");
+  const [numero, setNumero] = useState("");
+  const [bairro, setBairro] = useState("");
+  const [cidade, setCidade] = useState("");
+
+  // Form State - Referências Pessoais
+  const [refNome, setRefNome] = useState("");
+  const [refParentesco, setRefParentesco] = useState("");
+  const [refTelefone, setRefTelefone] = useState("");
+
+  // Upload Simulado Status
+  const [fotoDocAnexada, setFotoDocAnexada] = useState(false);
+  const [comprovanteResAnexado, setComprovanteResAnexado] = useState(false);
+
+  async function handleSalvarCliente() {
+    if (!nome || !cpfCnpj || !telefone) {
+      Alert.alert("Campos Obrigatórios", "Preencha ao menos Nome, CPF/CNPJ e Telefone.");
+      return;
+    }
+
+    setSalvando(true);
+    try {
+      // TODO: Integrar Supabase (Inserção na tabela public.clientes)
+      const { error } = await supabase.from("clientes").insert({
+        nome,
+        cpf_cnpj: cpfCnpj,
+        telefone,
+      });
+
+      if (error) {
+        Alert.alert("Erro ao Cadastrar", error.message);
+      } else {
+        Alert.alert("Sucesso!", "Cliente cadastrado com sucesso na base da Empresa X.");
+        if (navigation && typeof navigation.goBack === "function") {
+          navigation.goBack();
+        }
+      }
+    } catch (err: any) {
+      Alert.alert("Erro", err.message || "Não foi possível salvar o cliente.");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        {/* Header */}
+        <View style={styles.header}>
+          <Text style={styles.titulo}>Cadastro de Cliente</Text>
+          <Text style={styles.subtitulo}>Insira os dados completos para vinculação de empréstimos</Text>
+        </View>
+
+        {/* SEÇÃO 1: DADOS PESSOAIS */}
+        <View style={styles.cardSecao}>
+          <Text style={styles.secaoTitulo}>1. Dados Pessoais</Text>
+
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>Nome Completo *</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Ex: João da Silva Sauro"
+              placeholderTextColor="#94A3B8"
+              value={nome}
+              onChangeText={setNome}
+            />
+          </View>
+
+          <View style={styles.inputRow}>
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>CPF / CNPJ *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="000.000.000-00"
+                placeholderTextColor="#94A3B8"
+                keyboardType="numeric"
+                value={cpfCnpj}
+                onChangeText={setCpfCnpj}
+              />
+            </View>
+
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>RG</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="00.000.000-0"
+                placeholderTextColor="#94A3B8"
+                value={rg}
+                onChangeText={setRg}
+              />
+            </View>
+          </View>
+
+          <View style={styles.inputRow}>
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>Data de Nascimento</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="DD/MM/AAAA"
+                placeholderTextColor="#94A3B8"
+                value={dataNascimento}
+                onChangeText={setDataNascimento}
+              />
+            </View>
+
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>Renda Mensal (R$)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="3.500,00"
+                placeholderTextColor="#94A3B8"
+                keyboardType="numeric"
+                value={rendaMensal}
+                onChangeText={setRendaMensal}
+              />
+            </View>
+          </View>
+        </View>
+
+        {/* SEÇÃO 2: CONTATO E ENDEREÇO */}
+        <View style={styles.cardSecao}>
+          <Text style={styles.secaoTitulo}>2. Contato & Endereço</Text>
+
+          <View style={styles.inputRow}>
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>Telefone / WhatsApp *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="(00) 90000-0000"
+                placeholderTextColor="#94A3B8"
+                keyboardType="phone-pad"
+                value={telefone}
+                onChangeText={setTelefone}
+              />
+            </View>
+
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>E-mail</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="cliente@email.com"
+                placeholderTextColor="#94A3B8"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                value={email}
+                onChangeText={setEmail}
+              />
+            </View>
+          </View>
+
+          <View style={styles.inputRow}>
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>CEP</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="00000-000"
+                placeholderTextColor="#94A3B8"
+                keyboardType="numeric"
+                value={cep}
+                onChangeText={setCep}
+              />
+            </View>
+
+            <View style={[styles.inputGroup, { flex: 2 }]}>
+              <Text style={styles.inputLabel}>Logradouro / Endereço</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Rua, Av..."
+                placeholderTextColor="#94A3B8"
+                value={endereco}
+                onChangeText={setEndereco}
+              />
+            </View>
+          </View>
+
+          <View style={styles.inputRow}>
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>Número / Comp.</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="123 Apt 4"
+                placeholderTextColor="#94A3B8"
+                value={numero}
+                onChangeText={setNumero}
+              />
+            </View>
+
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>Bairro</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Centro"
+                placeholderTextColor="#94A3B8"
+                value={bairro}
+                onChangeText={setBairro}
+              />
+            </View>
+
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>Cidade / UF</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="São Paulo/SP"
+                placeholderTextColor="#94A3B8"
+                value={cidade}
+                onChangeText={setCidade}
+              />
+            </View>
+          </View>
+        </View>
+
+        {/* SEÇÃO 3: COMPROVANTES E DOCUMENTOS (UPLOAD SIMULADO) */}
+        <View style={styles.cardSecao}>
+          <Text style={styles.secaoTitulo}>3. Documentos (Upload de Imagem)</Text>
+
+          <View style={styles.uploadRow}>
+            <TouchableOpacity
+              style={[styles.btnUpload, fotoDocAnexada && styles.btnUploadSucesso]}
+              onPress={() => {
+                setFotoDocAnexada(!fotoDocAnexada);
+                Alert.alert("Upload", fotoDocAnexada ? "Documento removido" : "Foto do documento anexada!");
+              }}
+            >
+              <Text style={styles.btnUploadIcone}>{fotoDocAnexada ? "✅" : "📷"}</Text>
+              <Text style={[styles.btnUploadTexto, fotoDocAnexada && styles.btnUploadTextoSucesso]}>
+                {fotoDocAnexada ? "Doc Anexado (Alterar)" : "Anexar Foto Doc (RG/CNH)"}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.btnUpload, comprovanteResAnexado && styles.btnUploadSucesso]}
+              onPress={() => {
+                setComprovanteResAnexado(!comprovanteResAnexado);
+                Alert.alert("Upload", comprovanteResAnexado ? "Comprovante removido" : "Comprovante anexado!");
+              }}
+            >
+              <Text style={styles.btnUploadIcone}>{comprovanteResAnexado ? "✅" : "📄"}</Text>
+              <Text style={[styles.btnUploadTexto, comprovanteResAnexado && styles.btnUploadTextoSucesso]}>
+                {comprovanteResAnexado ? "Comprovante Anexado" : "Anexar Compr. Residência"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* SEÇÃO 4: REFERÊNCIAS PESSOAIS */}
+        <View style={styles.cardSecao}>
+          <Text style={styles.secaoTitulo}>4. Referência Pessoal</Text>
+
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>Nome do Contato de Referência</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Ex: Carlos (Irmão)"
+              placeholderTextColor="#94A3B8"
+              value={refNome}
+              onChangeText={setRefNome}
+            />
+          </View>
+
+          <View style={styles.inputRow}>
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>Grau de Parentesco</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Irmão, Amigo, etc."
+                placeholderTextColor="#94A3B8"
+                value={refParentesco}
+                onChangeText={setRefParentesco}
+              />
+            </View>
+
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>Telefone de Contato</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="(00) 90000-0000"
+                placeholderTextColor="#94A3B8"
+                keyboardType="phone-pad"
+                value={refTelefone}
+                onChangeText={setRefTelefone}
+              />
+            </View>
+          </View>
+        </View>
+
+        {/* BOTÕES DE AÇÃO */}
+        <View style={styles.botoesContainer}>
+          <TouchableOpacity
+            style={styles.btnSalvar}
+            onPress={handleSalvarCliente}
+            disabled={salvando}
+            activeOpacity={0.8}
+          >
+            {salvando ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.btnSalvarTexto}>SALVAR CADASTRO DO CLIENTE</Text>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.btnCancelar}
+            onPress={() => navigation?.goBack?.()}
+          >
+            <Text style={styles.btnCancelarTexto}>Cancelar</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+  },
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 40,
+  },
+  header: {
+    marginBottom: 20,
+  },
+  titulo: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  subtitulo: {
+    fontSize: 13,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  cardSecao: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    marginBottom: 16,
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+  },
+  secaoTitulo: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1E3A8A",
+    marginBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
+    paddingBottom: 8,
+  },
+  inputGroup: {
+    marginBottom: 12,
+  },
+  inputRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  inputLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#334155",
+    marginBottom: 4,
+  },
+  input: {
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: "#0F172A",
+  },
+  uploadRow: {
+    gap: 10,
+  },
+  btnUpload: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#F1F5F9",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderStyle: "dashed",
+    borderRadius: 12,
+    paddingVertical: 14,
+  },
+  btnUploadSucesso: {
+    backgroundColor: "#DCFCE7",
+    borderColor: "#16A34A",
+    borderStyle: "solid",
+  },
+  btnUploadIcone: {
+    fontSize: 18,
+  },
+  btnUploadTexto: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#475569",
+  },
+  btnUploadTextoSucesso: {
+    color: "#15803D",
+  },
+  botoesContainer: {
+    marginTop: 8,
+    gap: 10,
+  },
+  btnSalvar: {
+    backgroundColor: "#1E3A8A",
+    borderRadius: 12,
+    paddingVertical: 15,
+    alignItems: "center",
+    elevation: 3,
+  },
+  btnSalvarTexto: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "700",
+    letterSpacing: 0.5,
+  },
+  btnCancelar: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: "center",
+  },
+  btnCancelarTexto: {
+    color: "#64748B",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+});
+</file>
+
+<file path="src/screens/Clientes/ClientesScreen.tsx">
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  FlatList,
+  StyleSheet,
+  SafeAreaView,
+  ActivityIndicator,
+  Alert,
+} from "react-native";
+import { supabase } from "@/services/supabase";
+
+export type StatusClienteGrupo = "LIBERADO" | "ATENCAO" | "BLOQUEADO";
+
+export interface ClienteMock {
+  id: string;
+  cpf_cnpj: string;
+  nome: string;
+  telefone: string;
+  filial_origem: string;
+  status: StatusClienteGrupo;
+  detalhe_status?: string;
+}
+
+const CLIENTES_EXEMPLO: ClienteMock[] = [
+  {
+    id: "1",
+    nome: "João da Silva Sauro",
+    cpf_cnpj: "123.456.789-00",
+    telefone: "(11) 98765-4321",
+    filial_origem: "Filial Y",
+    status: "LIBERADO",
+    detalhe_status: "Sem histórico negativo em nenhuma unidade do grupo.",
+  },
+  {
+    id: "2",
+    nome: "Maria Oliveira Santos",
+    cpf_cnpj: "987.654.321-11",
+    telefone: "(11) 99988-7766",
+    filial_origem: "Filial Z",
+    status: "ATENCAO",
+    detalhe_status: "Possui 1 contrato ativo em dia na Filial Z (Restam R$ 1.200).",
+  },
+  {
+    id: "3",
+    nome: "Carlos Eduardo Costa",
+    cpf_cnpj: "456.789.012-22",
+    telefone: "(21) 97111-2233",
+    filial_origem: "Filial W",
+    status: "BLOQUEADO",
+    detalhe_status: "ALERTA: Parcela vencida há 14 dias na Filial W (Valor R$ 450,00).",
+  },
+];
+
+export function ClientesScreen({ navigation }: any) {
+  const [busca, setBusca] = useState("");
+  const [buscando, setBuscando] = useState(false);
+  const [resultadoPesquisaCpf, setResultadoPesquisaCpf] = useState<ClienteMock | null>(null);
+
+  const [listaClientes, setListaClientes] = useState<ClienteMock[]>(CLIENTES_EXEMPLO);
+
+  async function handleBuscarCpfGlobal() {
+    if (!busca.trim()) {
+      Alert.alert("Atenção", "Digite um CPF/CNPJ para realizar a checagem global.");
+      return;
+    }
+
+    setBuscando(true);
+    setResultadoPesquisaCpf(null);
+
+    try {
+      // TODO: Integrar Supabase RPC real (verificar_status_cliente / obter_status_detalhado_cliente)
+      const { data: statusRpc, error } = await supabase.rpc("obter_status_detalhado_cliente", {
+        p_cpf_cnpj: busca,
+      });
+
+      // Simulação para o estado local caso não haja banco conectado ainda
+      const clienteEncontrado = listaClientes.find(
+        (c: ClienteMock) => c.cpf_cnpj.replace(/\D/g, "") === busca.replace(/\D/g, "")
+      );
+
+      if (clienteEncontrado) {
+        setResultadoPesquisaCpf(clienteEncontrado);
+      } else {
+        // Se for novo CPF sem cadastro, simula status LIBERADO
+        setResultadoPesquisaCpf({
+          id: "novo",
+          nome: "Novo Cliente Não Cadastrado",
+          cpf_cnpj: busca,
+          telefone: "-",
+          filial_origem: "Nenhuma",
+          status: (statusRpc as StatusClienteGrupo) || "LIBERADO",
+          detalhe_status: "CPF sem registros de inadimplência no grupo. Liberado para cadastro.",
+        });
+      }
+    } catch (err) {
+      console.warn("Erro ao buscar no Supabase, usando simulação:", err);
+    } finally {
+      setBuscando(false);
+    }
+  }
+
+  function handleNovoCliente() {
+    if (navigation && typeof navigation.navigate === "function") {
+      navigation.navigate("CadastroCliente");
+    } else {
+      Alert.alert("Navegação", "Direcionando para a tela de Cadastro de Cliente...");
+    }
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.container}>
+        {/* Header com Ação Principal */}
+        <View style={styles.headerRow}>
+          <View>
+            <Text style={styles.tituloPagina}>Gestão de Clientes</Text>
+            <Text style={styles.subtituloPagina}>Consulta preventiva & Trava global</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.btnNovoCliente}
+            onPress={handleNovoCliente}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.btnNovoClienteTexto}>+ Cadastrar</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* MÓDULO 1: TRAVA PREVENTIVA GLOBAL POR CPF/CNPJ */}
+        <View style={styles.boxBuscaGlobal}>
+          <Text style={styles.boxBuscaTitle}>🔍 Trava Anti-Inadimplência (Cruzada)</Text>
+          <Text style={styles.boxBuscaSub}>
+            Pesquise o CPF antes de conceder um novo empréstimo.
+          </Text>
+
+          <View style={styles.inputGroupRow}>
+            <TextInput
+              style={styles.inputBusca}
+              placeholder="Digite o CPF ou CNPJ..."
+              placeholderTextColor="#94A3B8"
+              keyboardType="numeric"
+              value={busca}
+              onChangeText={setBusca}
+            />
+            <TouchableOpacity
+              style={styles.btnPesquisar}
+              onPress={handleBuscarCpfGlobal}
+              disabled={buscando}
+            >
+              {buscando ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.btnPesquisarTexto}>Checar</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          {/* ALERTA VISUAL INSTANTÂNEO SEGUNDO AS REGRAS DO PROJETO */}
+          {resultadoPesquisaCpf && (
+            <View
+              style={[
+                styles.alertaStatusContainer,
+                resultadoPesquisaCpf.status === "LIBERADO" && styles.alertaLiberado,
+                resultadoPesquisaCpf.status === "ATENCAO" && styles.alertaAtenção,
+                resultadoPesquisaCpf.status === "BLOQUEADO" && styles.alertaBloqueado,
+              ]}
+            >
+              <View style={styles.alertaHeader}>
+                <Text style={styles.alertaIcone}>
+                  {resultadoPesquisaCpf.status === "LIBERADO" && "🟢"}
+                  {resultadoPesquisaCpf.status === "ATENCAO" && "🟡"}
+                  {resultadoPesquisaCpf.status === "BLOQUEADO" && "🔴"}
+                </Text>
+                <Text
+                  style={[
+                    styles.alertaStatusTitulo,
+                    resultadoPesquisaCpf.status === "LIBERADO" && styles.textLiberado,
+                    resultadoPesquisaCpf.status === "ATENCAO" && styles.textAtenção,
+                    resultadoPesquisaCpf.status === "BLOQUEADO" && styles.textBloqueado,
+                  ]}
+                >
+                  {resultadoPesquisaCpf.status === "LIBERADO" && "STATUS: LIBERADO PARA EMPRÉSTIMO"}
+                  {resultadoPesquisaCpf.status === "ATENCAO" && "STATUS: ATENÇÃO — CONTRATO ATIVO"}
+                  {resultadoPesquisaCpf.status === "BLOQUEADO" && "STATUS: BLOQUEADO (INADIMPLENTE)"}
+                </Text>
+              </View>
+
+              <Text style={styles.alertaNomeCliente}>{resultadoPesquisaCpf.nome}</Text>
+              <Text style={styles.alertaDetalhe}>{resultadoPesquisaCpf.detalhe_status}</Text>
+
+              {resultadoPesquisaCpf.status === "BLOQUEADO" && (
+                <View style={styles.boxTravaAviso}>
+                  <Text style={styles.travaTexto}>
+                    ⚠️ Trava Preventiva Ativada: Concessão de novo crédito bloqueada pelo sistema.
+                  </Text>
+                </View>
+              )}
+            </View>
+          )}
+        </View>
+
+        {/* MÓDULO 2: LISTAGEM GERAL DE CLIENTES */}
+        <Text style={styles.sectionTitle}>Carteira de Clientes</Text>
+
+        <FlatList
+          data={listaClientes}
+          keyExtractor={(item: ClienteMock) => item.id}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.listContent}
+          renderItem={({ item }: { item: ClienteMock }) => (
+            <View style={styles.clienteCard}>
+              <View style={styles.clienteCardHeader}>
+                <View style={styles.clienteInfoMain}>
+                  <Text style={styles.clienteNome}>{item.nome}</Text>
+                  <Text style={styles.clienteSubInfo}>
+                    CPF: {item.cpf_cnpj} • {item.filial_origem}
+                  </Text>
+                </View>
+
+                {/* Badge Visual de Status */}
+                <View
+                  style={[
+                    styles.badgeStatus,
+                    item.status === "LIBERADO" && styles.badgeLiberado,
+                    item.status === "ATENCAO" && styles.badgeAtenção,
+                    item.status === "BLOQUEADO" && styles.badgeBloqueado,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.badgeStatusText,
+                      item.status === "LIBERADO" && styles.textLiberado,
+                      item.status === "ATENCAO" && styles.textAtenção,
+                      item.status === "BLOQUEADO" && styles.textBloqueado,
+                    ]}
+                  >
+                    {item.status === "LIBERADO" && "🟢 Liberado"}
+                    {item.status === "ATENCAO" && "🟡 Atenção"}
+                    {item.status === "BLOQUEADO" && "🔴 Bloqueado"}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.clienteCardFooter}>
+                <Text style={styles.clienteTelefone}>📞 {item.telefone}</Text>
+                <TouchableOpacity
+                  style={styles.btnFichaDetalhes}
+                  onPress={() =>
+                    Alert.alert(
+                      "Ficha do Cliente",
+                      `Exibindo histórico de ${item.nome}.\n\nTelefone: ${item.telefone}\nUnidade: ${item.filial_origem}\n\nHistorico: 03 Empréstimos quitados com sucesso.`
+                    )
+                  }
+                >
+                  <Text style={styles.btnFichaTexto}>Ver Ficha</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        />
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+  },
+  container: {
+    flex: 1,
+    padding: 16,
+  },
+  headerRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 16,
+  },
+  tituloPagina: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  subtituloPagina: {
+    fontSize: 13,
+    color: "#64748B",
+  },
+  btnNovoCliente: {
+    backgroundColor: "#1E3A8A",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+    elevation: 2,
+  },
+  btnNovoClienteTexto: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  boxBuscaGlobal: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    marginBottom: 20,
+    elevation: 2,
+  },
+  boxBuscaTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1E293B",
+  },
+  boxBuscaSub: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+    marginBottom: 12,
+  },
+  inputGroupRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  inputBusca: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: "#0F172A",
+  },
+  btnPesquisar: {
+    backgroundColor: "#2563EB",
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  btnPesquisarTexto: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  alertaStatusContainer: {
+    borderRadius: 12,
+    padding: 14,
+    marginTop: 14,
+    borderWidth: 1.5,
+  },
+  alertaLiberado: {
+    backgroundColor: "#DCFCE7",
+    borderColor: "#16A34A",
+  },
+  alertaAtenção: {
+    backgroundColor: "#FEF3C7",
+    borderColor: "#D97706",
+  },
+  alertaBloqueado: {
+    backgroundColor: "#FEE2E2",
+    borderColor: "#DC2626",
+  },
+  alertaHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 4,
+  },
+  alertaIcone: {
+    fontSize: 16,
+  },
+  alertaStatusTitulo: {
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  textLiberado: { color: "#15803D" },
+  textAtenção: { color: "#B45309" },
+  textBloqueado: { color: "#B91C1C" },
+
+  alertaNomeCliente: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+    marginTop: 2,
+  },
+  alertaDetalhe: {
+    fontSize: 12,
+    color: "#334155",
+    marginTop: 2,
+  },
+  boxTravaAviso: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 8,
+    padding: 8,
+    marginTop: 8,
+  },
+  travaTexto: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#991B1B",
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1E293B",
+    marginBottom: 10,
+  },
+  listContent: {
+    gap: 12,
+    paddingBottom: 24,
+  },
+  clienteCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    elevation: 1,
+  },
+  clienteCardHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 12,
+  },
+  clienteInfoMain: {
+    flex: 1,
+  },
+  clienteNome: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  clienteSubInfo: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  badgeStatus: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  badgeLiberado: {
+    backgroundColor: "#DCFCE7",
+    borderColor: "#86EFAC",
+  },
+  badgeAtenção: {
+    backgroundColor: "#FEF3C7",
+    borderColor: "#FDE047",
+  },
+  badgeBloqueado: {
+    backgroundColor: "#FEE2E2",
+    borderColor: "#FCA5A5",
+  },
+  badgeStatusText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  clienteCardFooter: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    borderTopWidth: 1,
+    borderTopColor: "#F1F5F9",
+    paddingTop: 10,
+  },
+  clienteTelefone: {
+    fontSize: 12,
+    color: "#475569",
+    fontWeight: "500",
+  },
+  btnFichaDetalhes: {
+    backgroundColor: "#F1F5F9",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  btnFichaTexto: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#1E3A8A",
+  },
+});
+</file>
+
+<file path="src/screens/Dashboard/DashboardScreen.tsx">
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  SafeAreaView,
+  ScrollView,
+  TouchableOpacity,
+  RefreshControl,
+} from "react-native";
+import { useAuth } from "@/hooks/useAuth";
+
+export function DashboardScreen() {
+  const { perfil } = useAuth();
+  
+  // Para fins de demonstração visual completa de ambos os contextos,
+  // permitimos alternar a role caso perfil seja indefinido ou no preview.
+  const [roleSimulada, setRoleSimulada] = useState<"ADMIN" | "OPERADOR">(
+    perfil?.role ?? "ADMIN"
+  );
+
+  const [refreshing, setRefreshing] = useState(false);
+
+  const isAdmin = roleSimulada === "ADMIN";
+
+  function onRefresh() {
+    setRefreshing(true);
+    // TODO: Integrar Supabase (Recarregar KPIs do banco)
+    setTimeout(() => setRefreshing(false), 1000);
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#1E3A8A"]} />}
+      >
+        {/* Banner de Alternância Rápida de Visão (Admin x Operador) */}
+        <View style={styles.toggleContextoContainer}>
+          <Text style={styles.toggleContextoLabel}>Alternar Visão de Perfil:</Text>
+          <View style={styles.toggleButtonsGroup}>
+            <TouchableOpacity
+              style={[styles.toggleBtn, isAdmin && styles.toggleBtnAtivo]}
+              onPress={() => setRoleSimulada("ADMIN")}
+            >
+              <Text style={[styles.toggleBtnText, isAdmin && styles.toggleBtnTextAtivo]}>
+                Visão Admin (Matriz)
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.toggleBtn, !isAdmin && styles.toggleBtnAtivo]}
+              onPress={() => setRoleSimulada("OPERADOR")}
+            >
+              <Text style={[styles.toggleBtnText, !isAdmin && styles.toggleBtnTextAtivo]}>
+                Visão Vendedor (Filial)
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* User Greeting & Context Badge */}
+        <View style={styles.headerUser}>
+          <View>
+            <Text style={styles.greetingTitle}>
+              Olá, {perfil?.nome ?? (isAdmin ? "Adriano (Admin)" : "Vendedor Carlos")}
+            </Text>
+            <Text style={styles.greetingSub}>
+              {isAdmin
+                ? "Empresa X — Gestão Geral da Matriz"
+                : "Filial Y — Sua Carteira de Clientes"}
+            </Text>
+          </View>
+          <View style={[styles.badgeRole, isAdmin ? styles.badgeAdmin : styles.badgeOperador]}>
+            <Text style={[styles.badgeRoleText, isAdmin ? styles.badgeAdminText : styles.badgeOperadorText]}>
+              {isAdmin ? "MATRIZ (ADMIN)" : "FILIAL Y (OPERADOR)"}
+            </Text>
+          </View>
+        </View>
+
+        {/* RENDERIZAÇÃO CONDICIONAL COM BASE NA ROLE */}
+        {isAdmin ? <DashboardAdminView /> : <DashboardOperadorView />}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+/* ==============================================================================
+   1. VISÃO ADMIN (EMPRESA X — MATRIZ)
+   ============================================================================== */
+function DashboardAdminView() {
+  return (
+    <View style={styles.viewContainer}>
+      <Text style={styles.sectionHeaderTitle}>Painel Consolidado do Grupo</Text>
+
+      {/* Grid de KPIs Principais */}
+      <View style={styles.kpiGrid}>
+        <View style={[styles.kpiCard, styles.kpiCardPrimary]}>
+          <Text style={styles.kpiCardLabelLight}>TOTAL EMPRESTADO (GERAL)</Text>
+          <Text style={styles.kpiCardValueLight}>R$ 485.000,00</Text>
+          <Text style={styles.kpiCardSubLight}>+12.4% este mês</Text>
+        </View>
+
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiCardLabel}>RECEBIDO NO MÊS</Text>
+          <Text style={styles.kpiCardValueSuccess}>R$ 62.400,00</Text>
+          <Text style={styles.kpiCardSub}>Meta: R$ 75.000,00 (83%)</Text>
+        </View>
+
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiCardLabel}>TAXA INADIMPLÊNCIA</Text>
+          <Text style={styles.kpiCardValueDanger}>4.2%</Text>
+          <Text style={styles.kpiCardSubDanger}>🔴 18 parcelas em atraso</Text>
+        </View>
+      </View>
+
+      {/* Projeção de Recebimentos Futuros */}
+      <View style={styles.cardBox}>
+        <Text style={styles.cardBoxTitle}>Projeção de Recebimentos Futuros</Text>
+        <Text style={styles.cardBoxSub}>Estimativa de entradas nos próximos 90 dias</Text>
+
+        <View style={styles.projecaoRow}>
+          <View style={styles.projecaoItem}>
+            <Text style={styles.projecaoDias}>30 Dias</Text>
+            <Text style={styles.projecaoValor}>R$ 48.500</Text>
+            <View style={[styles.projecaoBar, { width: "100%", backgroundColor: "#2563EB" }]} />
+          </View>
+
+          <View style={styles.projecaoItem}>
+            <Text style={styles.projecaoDias}>60 Dias</Text>
+            <Text style={styles.projecaoValor}>R$ 42.100</Text>
+            <View style={[styles.projecaoBar, { width: "85%", backgroundColor: "#3B82F6" }]} />
+          </View>
+
+          <View style={styles.projecaoItem}>
+            <Text style={styles.projecaoDias}>90 Dias</Text>
+            <Text style={styles.projecaoValor}>R$ 38.900</Text>
+            <View style={[styles.projecaoBar, { width: "75%", backgroundColor: "#60A5FA" }]} />
+          </View>
+        </View>
+      </View>
+
+      {/* Comparativo de Desempenho por Filial */}
+      <View style={styles.cardBox}>
+        <Text style={styles.cardBoxTitle}>Comparativo por Filial / Unidade</Text>
+        <Text style={styles.cardBoxSub}>Desempenho da carteira ativa por vendedor</Text>
+
+        {/* Filial Y */}
+        <View style={styles.filialRowItem}>
+          <View style={styles.filialInfo}>
+            <Text style={styles.filialNome}>Filial Y — Vendedor Carlos</Text>
+            <Text style={styles.filialMeta}>Emprestado: R$ 180.000 • 42 Contratos</Text>
+          </View>
+          <View style={styles.filialStat}>
+            <Text style={styles.filialStatValor}>R$ 24.500/mês</Text>
+            <Text style={styles.badgeStatusOk}>2.1% inad. 🟢</Text>
+          </View>
+        </View>
+
+        {/* Filial Z */}
+        <View style={styles.filialRowItem}>
+          <View style={styles.filialInfo}>
+            <Text style={styles.filialNome}>Filial Z — Vendedor Marcos</Text>
+            <Text style={styles.filialMeta}>Emprestado: R$ 145.000 • 31 Contratos</Text>
+          </View>
+          <View style={styles.filialStat}>
+            <Text style={styles.filialStatValor}>R$ 19.200/mês</Text>
+            <Text style={styles.badgeStatusWarn}>4.8% inad. 🟡</Text>
+          </View>
+        </View>
+
+        {/* Filial W */}
+        <View style={[styles.filialRowItem, { borderBottomWidth: 0 }]}>
+          <View style={styles.filialInfo}>
+            <Text style={styles.filialNome}>Filial W — Vendedora Ana</Text>
+            <Text style={styles.filialMeta}>Emprestado: R$ 160.000 • 35 Contratos</Text>
+          </View>
+          <View style={styles.filialStat}>
+            <Text style={styles.filialStatValor}>R$ 18.700/mês</Text>
+            <Text style={styles.badgeStatusDanger}>6.5% inad. 🔴</Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/* ==============================================================================
+   2. VISÃO VENDEDOR / OPERADOR (FILIAL Y)
+   ============================================================================== */
+function DashboardOperadorView() {
+  return (
+    <View style={styles.viewContainer}>
+      <Text style={styles.sectionHeaderTitle}>Resumo da Minha Carteira</Text>
+
+      {/* Meta Individual */}
+      <View style={styles.metaCard}>
+        <View style={styles.metaHeader}>
+          <Text style={styles.metaTitle}>Sua Meta Mensal (Filial Y)</Text>
+          <Text style={styles.metaPorcentagem}>75% Concluído</Text>
+        </View>
+        <View style={styles.progressTrack}>
+          <View style={[styles.progressBarFill, { width: "75%" }]} />
+        </View>
+        <View style={styles.metaValuesRow}>
+          <Text style={styles.metaRealizado}>Realizado: R$ 45.000,00</Text>
+          <Text style={styles.metaTotal}>Meta: R$ 60.000,00</Text>
+        </View>
+      </View>
+
+      {/* Cards da Carteira do Operador */}
+      <View style={styles.kpiGrid}>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiCardLabel}>EMPRÉSTIMOS ATIVOS</Text>
+          <Text style={styles.kpiCardValuePrimary}>28</Text>
+          <Text style={styles.kpiCardSub}>Clientes em dia</Text>
+        </View>
+
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiCardLabel}>VENCEM HOJE</Text>
+          <Text style={styles.kpiCardValueDanger}>3 Parcelas</Text>
+          <Text style={styles.kpiCardSubDanger}>🔴 R$ 1.450,00 pendentes</Text>
+        </View>
+
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiCardLabel}>VENCEM NA SEMANA</Text>
+          <Text style={styles.kpiCardValueWarning}>12 Parcelas</Text>
+          <Text style={styles.kpiCardSub}>R$ 5.800,00 previstos</Text>
+        </View>
+      </View>
+
+      {/* Ações Rápidas do Operador */}
+      <Text style={styles.cardBoxTitle}>Ações Rápidas</Text>
+      <View style={styles.acoesGrid}>
+        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
+          <Text style={styles.btnAcaoIcone}>⚡</Text>
+          <Text style={styles.btnAcaoTexto}>Simular Empréstimo</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
+          <Text style={styles.btnAcaoIcone}>🔍</Text>
+          <Text style={styles.btnAcaoTexto}>Consultar CPF / Trava</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
+          <Text style={styles.btnAcaoIcone}>💵</Text>
+          <Text style={styles.btnAcaoTexto}>Baixar Parcelas</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
+          <Text style={styles.btnAcaoIcone}>👤</Text>
+          <Text style={styles.btnAcaoTexto}>Novo Cliente</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+  },
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 32,
+  },
+  toggleContextoContainer: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  toggleContextoLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#64748B",
+    marginBottom: 8,
+  },
+  toggleButtonsGroup: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  toggleBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: "#F1F5F9",
+    alignItems: "center",
+  },
+  toggleBtnAtivo: {
+    backgroundColor: "#1E3A8A",
+  },
+  toggleBtnText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#475569",
+  },
+  toggleBtnTextAtivo: {
+    color: "#FFFFFF",
+  },
+  headerUser: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 20,
+  },
+  greetingTitle: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  greetingSub: {
+    fontSize: 13,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  badgeRole: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  badgeAdmin: {
+    backgroundColor: "#DBEAFE",
+  },
+  badgeOperador: {
+    backgroundColor: "#E0E7FF",
+  },
+  badgeRoleText: {
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  badgeAdminText: {
+    color: "#1E40AF",
+  },
+  badgeOperadorText: {
+    color: "#3730A3",
+  },
+  viewContainer: {
+    gap: 16,
+  },
+  sectionHeaderTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1E293B",
+  },
+  kpiGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+  },
+  kpiCard: {
+    flex: 1,
+    minWidth: "45%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+  },
+  kpiCardPrimary: {
+    backgroundColor: "#1E3A8A",
+    borderColor: "#1E3A8A",
+    minWidth: "100%",
+  },
+  kpiCardLabel: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#64748B",
+    letterSpacing: 0.5,
+  },
+  kpiCardLabelLight: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#93C5FD",
+    letterSpacing: 0.5,
+  },
+  kpiCardValueLight: {
+    fontSize: 26,
+    fontWeight: "800",
+    color: "#FFFFFF",
+    marginTop: 6,
+  },
+  kpiCardSubLight: {
+    fontSize: 12,
+    color: "#BFDBFE",
+    marginTop: 4,
+  },
+  kpiCardValuePrimary: {
+    fontSize: 24,
+    fontWeight: "800",
+    color: "#1E3A8A",
+    marginTop: 6,
+  },
+  kpiCardValueSuccess: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: "#16A34A",
+    marginTop: 6,
+  },
+  kpiCardValueDanger: {
+    fontSize: 24,
+    fontWeight: "800",
+    color: "#DC2626",
+    marginTop: 6,
+  },
+  kpiCardValueWarning: {
+    fontSize: 24,
+    fontWeight: "800",
+    color: "#D97706",
+    marginTop: 6,
+  },
+  kpiCardSub: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 4,
+  },
+  kpiCardSubDanger: {
+    fontSize: 12,
+    color: "#DC2626",
+    fontWeight: "600",
+    marginTop: 4,
+  },
+  cardBox: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    elevation: 2,
+  },
+  cardBoxTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  cardBoxSub: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+    marginBottom: 16,
+  },
+  projecaoRow: {
+    gap: 12,
+  },
+  projecaoItem: {
+    gap: 4,
+  },
+  projecaoDias: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#475569",
+  },
+  projecaoValor: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1E293B",
+  },
+  projecaoBar: {
+    height: 8,
+    borderRadius: 4,
+    marginTop: 2,
+  },
+  filialRowItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
+  },
+  filialInfo: {
+    flex: 1,
+  },
+  filialNome: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#1E293B",
+  },
+  filialMeta: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  filialStat: {
+    alignItems: "flex-end",
+  },
+  filialStatValor: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  badgeStatusOk: {
+    fontSize: 11,
+    color: "#16A34A",
+    fontWeight: "700",
+    marginTop: 2,
+  },
+  badgeStatusWarn: {
+    fontSize: 11,
+    color: "#D97706",
+    fontWeight: "700",
+    marginTop: 2,
+  },
+  badgeStatusDanger: {
+    fontSize: 11,
+    color: "#DC2626",
+    fontWeight: "700",
+    marginTop: 2,
+  },
+  metaCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  metaHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 10,
+  },
+  metaTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#1E293B",
+  },
+  metaPorcentagem: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#2563EB",
+  },
+  progressTrack: {
+    height: 10,
+    backgroundColor: "#E2E8F0",
+    borderRadius: 5,
+    overflow: "hidden",
+    marginBottom: 8,
+  },
+  progressBarFill: {
+    height: "100%",
+    backgroundColor: "#2563EB",
+    borderRadius: 5,
+  },
+  metaValuesRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  metaRealizado: {
+    fontSize: 12,
+    color: "#16A34A",
+    fontWeight: "700",
+  },
+  metaTotal: {
+    fontSize: 12,
+    color: "#64748B",
+  },
+  acoesGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+  },
+  btnAcaoRapida: {
+    width: "48%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 16,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    gap: 8,
+  },
+  btnAcaoIcone: {
+    fontSize: 24,
+  },
+  btnAcaoTexto: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1E293B",
+    textAlign: "center",
+  },
+});
+</file>
+
+<file path="src/screens/Emprestimos/EmprestimosScreen.tsx">
+import React from "react";
+import { ListaEmprestimosScreen } from "./ListaEmprestimosScreen";
+
+export function EmprestimosScreen(props: any) {
+  return <ListaEmprestimosScreen {...props} />;
+}
+</file>
+
+<file path="src/screens/Emprestimos/ListaEmprestimosScreen.tsx">
+import React, { useState, useMemo } from "react";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  FlatList,
+  StyleSheet,
+  SafeAreaView,
+} from "react-native";
+import type { StatusEmprestimo } from "@/types/database";
+
+export type FiltroStatus = "TODOS" | StatusEmprestimo | "EM_ATRASO";
+
+export interface EmprestimoItemMock {
+  id: string;
+  codigoContrato: string;
+  clienteNome: string;
+  clienteCpf: string;
+  filialNome: string;
+  valorPrincipal: number;
+  valorTotalComJuros: number;
+  parcelasPagamentoInfo: string; // Ex: "4/10 pagas"
+  statusDisplay: "ATIVO" | "EM_ATRASO" | "QUITADO" | "CANCELADO";
+  proximoVencimento: string;
+}
+
+const CONTRATOS_MOCK: EmprestimoItemMock[] = [
+  {
+    id: "emp-101",
+    codigoContrato: "#EMP-2026-001",
+    clienteNome: "Maria Oliveira Santos",
+    clienteCpf: "987.654.321-11",
+    filialNome: "Filial Y",
+    valorPrincipal: 2000.0,
+    valorTotalComJuros: 2400.0,
+    parcelasPagamentoInfo: "3/6 pagas",
+    statusDisplay: "ATIVO",
+    proximoVencimento: "15/08/2026",
+  },
+  {
+    id: "emp-102",
+    codigoContrato: "#EMP-2026-002",
+    clienteNome: "Carlos Eduardo Costa",
+    clienteCpf: "456.789.012-22",
+    filialNome: "Filial W",
+    valorPrincipal: 1500.0,
+    valorTotalComJuros: 1800.0,
+    parcelasPagamentoInfo: "1/4 pagas",
+    statusDisplay: "EM_ATRASO",
+    proximoVencimento: "15/07/2026 (Atrasada)",
+  },
+  {
+    id: "emp-103",
+    codigoContrato: "#EMP-2026-003",
+    clienteNome: "João da Silva Sauro",
+    clienteCpf: "123.456.789-00",
+    filialNome: "Filial Y",
+    valorPrincipal: 5000.0,
+    valorTotalComJuros: 6000.0,
+    parcelasPagamentoInfo: "12/12 pagas",
+    statusDisplay: "QUITADO",
+    proximoVencimento: "Quitado",
+  },
+  {
+    id: "emp-104",
+    codigoContrato: "#EMP-2026-004",
+    clienteNome: "Ana Paula Ferreira",
+    clienteCpf: "333.222.111-99",
+    filialNome: "Filial Z",
+    valorPrincipal: 1000.0,
+    valorTotalComJuros: 1150.0,
+    parcelasPagamentoInfo: "0/4 pagas",
+    statusDisplay: "CANCELADO",
+    proximoVencimento: "Contrato Cancelado",
+  },
+];
+
+export function ListaEmprestimosScreen({ navigation }: any) {
+  const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>("TODOS");
+  const [busca, setBusca] = useState("");
+
+  const contratosFiltrados = useMemo(() => {
+    return CONTRATOS_MOCK.filter((item: EmprestimoItemMock) => {
+      // Filtro por Status
+      if (filtroStatus !== "TODOS" && item.statusDisplay !== filtroStatus) {
+        return false;
+      }
+      // Filtro por Texto (Nome, CPF ou Código)
+      if (busca.trim()) {
+        const termo = busca.toLowerCase();
+        const matchNome = item.clienteNome.toLowerCase().includes(termo);
+        const matchCpf = item.clienteCpf.includes(termo);
+        const matchCodigo = item.codigoContrato.toLowerCase().includes(termo);
+        return matchNome || matchCpf || matchCodigo;
+      }
+      return true;
+    });
+  }, [filtroStatus, busca]);
+
+  function handleAbrirSimulador() {
+    if (navigation && typeof navigation.navigate === "function") {
+      navigation.navigate("SimuladorEmprestimo");
+    }
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.container}>
+        {/* Header com Botão de Novo Empréstimo */}
+        <View style={styles.headerRow}>
+          <View>
+            <Text style={styles.tituloPagina}>Contratos de Empréstimo</Text>
+            <Text style={styles.subtituloPagina}>Gerencie a carteira de contratos do grupo</Text>
+          </View>
+          <TouchableOpacity style={styles.btnNovoEmprestimo} onPress={handleAbrirSimulador}>
+            <Text style={styles.btnNovoTexto}>+ Novo / Simular</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Input de Busca */}
+        <View style={styles.searchContainer}>
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Buscar por cliente, CPF ou código (#EMP)..."
+            placeholderTextColor="#94A3B8"
+            value={busca}
+            onChangeText={setBusca}
+          />
+        </View>
+
+        {/* FILTROS POR STATUS (PILLS) */}
+        <View style={styles.pillsFilterContainer}>
+          <TouchableOpacity
+            style={[styles.pillFilter, filtroStatus === "TODOS" && styles.pillFilterAtivo]}
+            onPress={() => setFiltroStatus("TODOS")}
+          >
+            <Text style={[styles.pillFilterText, filtroStatus === "TODOS" && styles.pillFilterTextAtivo]}>
+              Todos
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.pillFilter, filtroStatus === "ATIVO" && styles.pillFilterAtivo]}
+            onPress={() => setFiltroStatus("ATIVO")}
+          >
+            <Text style={[styles.pillFilterText, filtroStatus === "ATIVO" && styles.pillFilterTextAtivo]}>
+              Ativo
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.pillFilter, filtroStatus === "EM_ATRASO" && styles.pillFilterAtivo]}
+            onPress={() => setFiltroStatus("EM_ATRASO")}
+          >
+            <Text style={[styles.pillFilterText, filtroStatus === "EM_ATRASO" && styles.pillFilterTextAtivo]}>
+              Em Atraso 🔴
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.pillFilter, filtroStatus === "QUITADO" && styles.pillFilterAtivo]}
+            onPress={() => setFiltroStatus("QUITADO")}
+          >
+            <Text style={[styles.pillFilterText, filtroStatus === "QUITADO" && styles.pillFilterTextAtivo]}>
+              Quitado 🟢
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.pillFilter, filtroStatus === "CANCELADO" && styles.pillFilterAtivo]}
+            onPress={() => setFiltroStatus("CANCELADO")}
+          >
+            <Text style={[styles.pillFilterText, filtroStatus === "CANCELADO" && styles.pillFilterTextAtivo]}>
+              Cancelado
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* LISTA DE CONTRATOS */}
+        <FlatList
+          data={contratosFiltrados}
+          keyExtractor={(item: EmprestimoItemMock) => item.id}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          renderItem={({ item }: { item: EmprestimoItemMock }) => (
+            <View style={styles.cardContrato}>
+              <View style={styles.cardContratoHeader}>
+                <View>
+                  <Text style={styles.codigoContrato}>{item.codigoContrato}</Text>
+                  <Text style={styles.nomeCliente}>{item.clienteNome}</Text>
+                </View>
+
+                {/* Badge de Status */}
+                <View
+                  style={[
+                    styles.badgeStatus,
+                    item.statusDisplay === "ATIVO" && styles.badgeAtivo,
+                    item.statusDisplay === "EM_ATRASO" && styles.badgeAtraso,
+                    item.statusDisplay === "QUITADO" && styles.badgeQuitado,
+                    item.statusDisplay === "CANCELADO" && styles.badgeCancelado,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.badgeText,
+                      item.statusDisplay === "ATIVO" && styles.textAtivo,
+                      item.statusDisplay === "EM_ATRASO" && styles.textAtraso,
+                      item.statusDisplay === "QUITADO" && styles.textQuitado,
+                      item.statusDisplay === "CANCELADO" && styles.textCancelado,
+                    ]}
+                  >
+                    {item.statusDisplay === "ATIVO" && "ATIVO"}
+                    {item.statusDisplay === "EM_ATRASO" && "EM ATRASO"}
+                    {item.statusDisplay === "QUITADO" && "QUITADO"}
+                    {item.statusDisplay === "CANCELADO" && "CANCELADO"}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.divisorCard} />
+
+              <View style={styles.cardContratoBody}>
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Unidade / Filial:</Text>
+                  <Text style={styles.infoValor}>{item.filialNome}</Text>
+                </View>
+
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Valor Concedido:</Text>
+                  <Text style={styles.infoValor}>R$ {item.valorPrincipal.toFixed(2)}</Text>
+                </View>
+
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Total com Juros:</Text>
+                  <Text style={styles.infoValorDestaque}>R$ {item.valorTotalComJuros.toFixed(2)}</Text>
+                </View>
+
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Progresso das Parcelas:</Text>
+                  <Text style={styles.infoValorPagas}>{item.parcelasPagamentoInfo}</Text>
+                </View>
+
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Próximo Vencimento:</Text>
+                  <Text
+                    style={[
+                      styles.infoValorVenc,
+                      item.statusDisplay === "EM_ATRASO" && styles.textAtraso,
+                    ]}
+                  >
+                    {item.proximoVencimento}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.cardContratoFooter}>
+                <TouchableOpacity
+                  style={styles.btnAcaoSecundario}
+                  onPress={() => handleAbrirSimulador()}
+                >
+                  <Text style={styles.btnAcaoSecundarioTexto}>Ver Cronograma</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.btnAcaoPrincipal}
+                  onPress={() => {
+                    if (navigation && typeof navigation.navigate === "function") {
+                      navigation.navigate("Cobranca");
+                    }
+                  }}
+                >
+                  <Text style={styles.btnAcaoPrincipalTexto}>Ir para Cobrança</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        />
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+  },
+  container: {
+    flex: 1,
+    padding: 16,
+  },
+  headerRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 16,
+  },
+  tituloPagina: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  subtituloPagina: {
+    fontSize: 13,
+    color: "#64748B",
+  },
+  btnNovoEmprestimo: {
+    backgroundColor: "#1E3A8A",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  btnNovoTexto: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  searchContainer: {
+    marginBottom: 12,
+  },
+  searchInput: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: "#0F172A",
+  },
+  pillsFilterContainer: {
+    flexDirection: "row",
+    gap: 6,
+    marginBottom: 16,
+  },
+  pillFilter: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
+    backgroundColor: "#E2E8F0",
+  },
+  pillFilterAtivo: {
+    backgroundColor: "#1E3A8A",
+  },
+  pillFilterText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#475569",
+  },
+  pillFilterTextAtivo: {
+    color: "#FFFFFF",
+  },
+  listContent: {
+    gap: 12,
+    paddingBottom: 24,
+  },
+  cardContrato: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    elevation: 2,
+  },
+  cardContratoHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  codigoContrato: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#2563EB",
+  },
+  nomeCliente: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: "#0F172A",
+    marginTop: 2,
+  },
+  badgeStatus: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  badgeAtivo: {
+    backgroundColor: "#DBEAFE",
+    borderColor: "#93C5FD",
+  },
+  badgeAtraso: {
+    backgroundColor: "#FEE2E2",
+    borderColor: "#FCA5A5",
+  },
+  badgeQuitado: {
+    backgroundColor: "#DCFCE7",
+    borderColor: "#86EFAC",
+  },
+  badgeCancelado: {
+    backgroundColor: "#F1F5F9",
+    borderColor: "#CBD5E1",
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  textAtivo: { color: "#1E40AF" },
+  textAtraso: { color: "#DC2626" },
+  textQuitado: { color: "#15803D" },
+  textCancelado: { color: "#64748B" },
+
+  divisorCard: {
+    height: 1,
+    backgroundColor: "#F1F5F9",
+    marginVertical: 12,
+  },
+  cardContratoBody: {
+    gap: 6,
+  },
+  infoRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  infoLabel: {
+    fontSize: 12,
+    color: "#64748B",
+  },
+  infoValor: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#1E293B",
+  },
+  infoValorDestaque: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#1E3A8A",
+  },
+  infoValorPagas: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#16A34A",
+  },
+  infoValorVenc: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#475569",
+  },
+  cardContratoFooter: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 14,
+  },
+  btnAcaoSecundario: {
+    flex: 1,
+    backgroundColor: "#F1F5F9",
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  btnAcaoSecundarioTexto: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#475569",
+  },
+  btnAcaoPrincipal: {
+    flex: 1,
+    backgroundColor: "#1E3A8A",
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  btnAcaoPrincipalTexto: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+});
+</file>
+
+<file path="src/screens/Emprestimos/SimuladorScreen.tsx">
+import React, { useState, useMemo } from "react";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  SafeAreaView,
+  ScrollView,
+  Alert,
+  ActivityIndicator,
+} from "react-native";
+import { supabase } from "@/services/supabase";
+
+type TipoJuros = "SIMPLES" | "COMPOSTO" | "PRICE";
+type Periodicidade = "SEMANAL" | "QUINZENAL" | "MENSAL";
+
+interface ParcelaCronograma {
+  numero: number;
+  dataVencimento: string;
+  valorParcela: number;
+}
+
+export function SimuladorScreen({ navigation }: any) {
+  // Inputs do Formulário
+  const [valorPrincipalStr, setValorPrincipalStr] = useState("1000");
+  const [taxaJurosStr, setTaxaJurosStr] = useState("10"); // 10%
+  const [qtdParcelasStr, setQtdParcelasStr] = useState("4");
+  const [tipoJuros, setTipoJuros] = useState<TipoJuros>("SIMPLES");
+  const [periodicidade, setPeriodicidade] = useState<Periodicidade>("MENSAL");
+  const [salvando, setSalvando] = useState(false);
+
+  // Cálculo Automático da Parcela e Cronograma de Cobrança
+  const resultadoSimulacao = useMemo(() => {
+    const valorPrincipal = parseFloat(valorPrincipalStr.replace(",", ".")) || 0;
+    const taxaJuros = parseFloat(taxaJurosStr.replace(",", ".")) || 0;
+    const qtdParcelas = parseInt(qtdParcelasStr, 10) || 1;
+
+    if (valorPrincipal <= 0 || qtdParcelas <= 0) {
+      return {
+        valorParcela: 0,
+        valorTotalComJuros: 0,
+        totalJuros: 0,
+        cronograma: [],
+      };
+    }
+
+    let valorTotalComJuros = 0;
+    let valorParcela = 0;
+
+    const i = taxaJuros / 100;
+
+    if (tipoJuros === "SIMPLES") {
+      const totalJuros = valorPrincipal * i * (qtdParcelas / (periodicidade === "MENSAL" ? 1 : 2));
+      valorTotalComJuros = valorPrincipal + totalJuros;
+      valorParcela = valorTotalComJuros / qtdParcelas;
+    } else if (tipoJuros === "COMPOSTO") {
+      valorTotalComJuros = valorPrincipal * Math.pow(1 + i, qtdParcelas);
+      valorParcela = valorTotalComJuros / qtdParcelas;
+    } else {
+      // Amortização Fixa (Tabela Price)
+      if (i > 0) {
+        valorParcela = (valorPrincipal * (i * Math.pow(1 + i, qtdParcelas))) / (Math.pow(1 + i, qtdParcelas) - 1);
+      } else {
+        valorParcela = valorPrincipal / qtdParcelas;
+      }
+      valorTotalComJuros = valorParcela * qtdParcelas;
+    }
+
+    // Geração do Cronograma de Vencimentos
+    const cronograma: ParcelaCronograma[] = [];
+    const hoje = new Date();
+
+    for (let index = 1; index <= qtdParcelas; index++) {
+      const dataVenc = new Date(hoje);
+      if (periodicidade === "SEMANAL") {
+        dataVenc.setDate(hoje.getDate() + index * 7);
+      } else if (periodicidade === "QUINZENAL") {
+        dataVenc.setDate(hoje.getDate() + index * 15);
+      } else {
+        dataVenc.setMonth(hoje.getMonth() + index);
+      }
+
+      cronograma.push({
+        numero: index,
+        dataVencimento: dataVenc.toLocaleDateString("pt-BR"),
+        valorParcela: valorParcela,
+      });
+    }
+
+    return {
+      valorParcela,
+      valorTotalComJuros,
+      totalJuros: valorTotalComJuros - valorPrincipal,
+      cronograma,
+    };
+  }, [valorPrincipalStr, taxaJurosStr, qtdParcelasStr, tipoJuros, periodicidade]);
+
+  async function handleEfetivarEmprestimo() {
+    if (resultadoSimulacao.valorTotalComJuros <= 0) {
+      Alert.alert("Erro", "Forneça valores válidos para efetivar o empréstimo.");
+      return;
+    }
+
+    setSalvando(true);
+    try {
+      // TODO: Integrar Supabase (Inserção na tabela emprestimos e parcelas)
+      Alert.alert(
+        "Empréstimo Concedido!",
+        `Contrato de R$ ${resultadoSimulacao.valorTotalComJuros.toFixed(
+          2
+        )} em ${qtdParcelasStr}x de R$ ${resultadoSimulacao.valorParcela.toFixed(
+          2
+        )} gerado com sucesso!`,
+        [
+          {
+            text: "OK",
+            onPress: () => navigation?.goBack?.(),
+          },
+        ]
+      );
+    } catch (err: any) {
+      Alert.alert("Erro", "Falha ao gravar contrato no banco.");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  function handleExportarPDF() {
+    Alert.alert(
+      "Exportação PDF",
+      "Gerando contrato formatado com cronograma e cláusulas da Empresa X em PDF..."
+    );
+  }
+
+  function handleEnviarWhatsApp() {
+    Alert.alert(
+      "WhatsApp",
+      `Enviando resumo do empréstimo:\n\n*Empresa X — Proposta*\nValor: R$ ${valorPrincipalStr}\nParcelas: ${qtdParcelasStr}x de R$ ${resultadoSimulacao.valorParcela.toFixed(
+        2
+      )} (${periodicidade})`
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        {/* Header */}
+        <View style={styles.header}>
+          <Text style={styles.titulo}>Simulador de Empréstimo</Text>
+          <Text style={styles.subtitulo}>
+            Calcule parcelas, taxas e gere o cronograma de cobrança
+          </Text>
+        </View>
+
+        {/* CARD DE PARÂMETROS */}
+        <View style={styles.cardForm}>
+          <Text style={styles.cardFormTitle}>Parâmetros do Contrato</Text>
+
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>Valor do Empréstimo (R$)</Text>
+            <TextInput
+              style={styles.inputDestaque}
+              placeholder="1.000,00"
+              placeholderTextColor="#94A3B8"
+              keyboardType="numeric"
+              value={valorPrincipalStr}
+              onChangeText={setValorPrincipalStr}
+            />
+          </View>
+
+          <View style={styles.inputRow}>
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>Taxa de Juros (%)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="10"
+                placeholderTextColor="#94A3B8"
+                keyboardType="numeric"
+                value={taxaJurosStr}
+                onChangeText={setTaxaJurosStr}
+              />
+            </View>
+
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <Text style={styles.inputLabel}>Nº de Parcelas</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="4"
+                placeholderTextColor="#94A3B8"
+                keyboardType="numeric"
+                value={qtdParcelasStr}
+                onChangeText={setQtdParcelasStr}
+              />
+            </View>
+          </View>
+
+          {/* Seleção do Tipo de Juros */}
+          <Text style={styles.inputLabel}>Regime de Juros</Text>
+          <View style={styles.pillsGroup}>
+            <TouchableOpacity
+              style={[styles.pillBtn, tipoJuros === "SIMPLES" && styles.pillBtnAtiva]}
+              onPress={() => setTipoJuros("SIMPLES")}
+            >
+              <Text style={[styles.pillText, tipoJuros === "SIMPLES" && styles.pillTextAtiva]}>
+                Simples
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.pillBtn, tipoJuros === "COMPOSTO" && styles.pillBtnAtiva]}
+              onPress={() => setTipoJuros("COMPOSTO")}
+            >
+              <Text style={[styles.pillText, tipoJuros === "COMPOSTO" && styles.pillTextAtiva]}>
+                Composto
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.pillBtn, tipoJuros === "PRICE" && styles.pillBtnAtiva]}
+              onPress={() => setTipoJuros("PRICE")}
+            >
+              <Text style={[styles.pillText, tipoJuros === "PRICE" && styles.pillTextAtiva]}>
+                Fixed / Price
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Seleção de Periodicidade */}
+          <Text style={[styles.inputLabel, { marginTop: 12 }]}>Periodicidade</Text>
+          <View style={styles.pillsGroup}>
+            <TouchableOpacity
+              style={[styles.pillBtn, periodicidade === "SEMANAL" && styles.pillBtnAtiva]}
+              onPress={() => setPeriodicidade("SEMANAL")}
+            >
+              <Text style={[styles.pillText, periodicidade === "SEMANAL" && styles.pillTextAtiva]}>
+                Semanal
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.pillBtn, periodicidade === "QUINZENAL" && styles.pillBtnAtiva]}
+              onPress={() => setPeriodicidade("QUINZENAL")}
+            >
+              <Text style={[styles.pillText, periodicidade === "QUINZENAL" && styles.pillTextAtiva]}>
+                Quinzena
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.pillBtn, periodicidade === "MENSAL" && styles.pillBtnAtiva]}
+              onPress={() => setPeriodicidade("MENSAL")}
+            >
+              <Text style={[styles.pillText, periodicidade === "MENSAL" && styles.pillTextAtiva]}>
+                Mensal
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* RESUMO DOS CÁLCULOS EM TEMPO REAL */}
+        <View style={styles.cardResumo}>
+          <Text style={styles.cardResumoLabel}>VALOR CALCULADO DA PARCELA</Text>
+          <Text style={styles.cardResumoValorDestaque}>
+            R$ {resultadoSimulacao.valorParcela.toFixed(2)}
+            <Text style={styles.subTextUnidade}> / {periodicidade.toLowerCase()}</Text>
+          </Text>
+
+          <View style={styles.divisorResumo} />
+
+          <View style={styles.rowResumoStats}>
+            <View>
+              <Text style={styles.statLabel}>Total Principal:</Text>
+              <Text style={styles.statValor}>R$ {parseFloat(valorPrincipalStr || "0").toFixed(2)}</Text>
+            </View>
+
+            <View>
+              <Text style={styles.statLabel}>Total de Juros:</Text>
+              <Text style={styles.statValorJuros}>+ R$ {resultadoSimulacao.totalJuros.toFixed(2)}</Text>
+            </View>
+
+            <View>
+              <Text style={styles.statLabel}>Total Final:</Text>
+              <Text style={styles.statValorTotal}>R$ {resultadoSimulacao.valorTotalComJuros.toFixed(2)}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* CRONOGRAMA DE COBRANÇA */}
+        <View style={styles.cardCronograma}>
+          <Text style={styles.cardCronogramaTitle}>Cronograma de Cobrança Projetado</Text>
+
+          {resultadoSimulacao.cronograma.map((p) => (
+            <View key={p.numero} style={styles.rowParcelaItem}>
+              <View style={styles.rowParcelaNum}>
+                <Text style={styles.numParcelaTexto}>Parcela {p.numero}</Text>
+                <Text style={styles.dataVencTexto}>Vencimento: {p.dataVencimento}</Text>
+              </View>
+              <Text style={styles.valorParcelaTexto}>R$ {p.valorParcela.toFixed(2)}</Text>
+            </View>
+          ))}
+        </View>
+
+        {/* AÇÕES E EMISSÃO DE CONTRATO */}
+        <View style={styles.botoesAcaoGroup}>
+          <View style={styles.rowBotoesExport}>
+            <TouchableOpacity style={styles.btnExportarPdf} onPress={handleExportarPDF}>
+              <Text style={styles.btnExportarTexto}>📄 Gerar PDF</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.btnWhatsApp} onPress={handleEnviarWhatsApp}>
+              <Text style={styles.btnWhatsAppTexto}>💬 WhatsApp</Text>
+            </TouchableOpacity>
+          </View>
+
+          <TouchableOpacity
+            style={styles.btnEfetivar}
+            onPress={handleEfetivarEmprestimo}
+            disabled={salvando}
+            activeOpacity={0.8}
+          >
+            {salvando ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.btnEfetivarTexto}>CONCEDER EMPRÉSTIMO</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+  },
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 40,
+  },
+  header: {
+    marginBottom: 16,
+  },
+  titulo: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  subtitulo: {
+    fontSize: 13,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  cardForm: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    marginBottom: 16,
+    elevation: 2,
+  },
+  cardFormTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1E293B",
+    marginBottom: 14,
+  },
+  inputGroup: {
+    marginBottom: 12,
+  },
+  inputRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  inputLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#334155",
+    marginBottom: 4,
+  },
+  input: {
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: "#0F172A",
+  },
+  inputDestaque: {
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1.5,
+    borderColor: "#2563EB",
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 18,
+    fontWeight: "800",
+    color: "#1E3A8A",
+  },
+  pillsGroup: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  pillBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+  },
+  pillBtnAtiva: {
+    backgroundColor: "#1E3A8A",
+    borderColor: "#1E3A8A",
+  },
+  pillText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#475569",
+  },
+  pillTextAtiva: {
+    color: "#FFFFFF",
+  },
+  cardResumo: {
+    backgroundColor: "#1E3A8A",
+    borderRadius: 16,
+    padding: 20,
+    marginBottom: 16,
+    elevation: 4,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 5,
+  },
+  cardResumoLabel: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: "#93C5FD",
+    letterSpacing: 1,
+  },
+  cardResumoValorDestaque: {
+    fontSize: 32,
+    fontWeight: "900",
+    color: "#FFFFFF",
+    marginTop: 4,
+  },
+  subTextUnidade: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: "#BFDBFE",
+  },
+  divisorResumo: {
+    height: 1,
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+    marginVertical: 14,
+  },
+  rowResumoStats: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  statLabel: {
+    fontSize: 11,
+    color: "#93C5FD",
+  },
+  statValor: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#FFFFFF",
+    marginTop: 2,
+  },
+  statValorJuros: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#FDE047",
+    marginTop: 2,
+  },
+  statValorTotal: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#4ADE80",
+    marginTop: 2,
+  },
+  cardCronograma: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    marginBottom: 16,
+  },
+  cardCronogramaTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1E293B",
+    marginBottom: 12,
+  },
+  rowParcelaItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
+  },
+  rowParcelaNum: {
+    gap: 2,
+  },
+  numParcelaTexto: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  dataVencTexto: {
+    fontSize: 12,
+    color: "#64748B",
+  },
+  valorParcelaTexto: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#16A34A",
+  },
+  botoesAcaoGroup: {
+    gap: 10,
+  },
+  rowBotoesExport: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  btnExportarPdf: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  btnExportarTexto: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1E293B",
+  },
+  btnWhatsApp: {
+    flex: 1,
+    backgroundColor: "#16A34A",
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  btnWhatsAppTexto: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  btnEfetivar: {
+    backgroundColor: "#2563EB",
+    borderRadius: 12,
+    paddingVertical: 15,
+    alignItems: "center",
+    elevation: 3,
+  },
+  btnEfetivarTexto: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "800",
+    letterSpacing: 0.8,
+  },
+});
+</file>
+
+<file path="src/screens/Parcelas/BaixaParcelasScreen.tsx">
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  FlatList,
+  StyleSheet,
+  SafeAreaView,
+  Modal,
+  Alert,
+  ScrollView,
+  ActivityIndicator,
+} from "react-native";
+import { supabase } from "@/services/supabase";
+
+export type StatusParcelaVisual = "PAGA" | "PENDENTE" | "ATRASADA";
+
+export interface ParcelaMock {
+  id: string;
+  contratoCodigo: string;
+  clienteNome: string;
+  clienteCpf: string;
+  numeroParcela: number;
+  totalParcelas: number;
+  dataVencimento: string;
+  valorOriginal: number;
+  diasAtraso: number;
+  status: StatusParcelaVisual;
+}
+
+const PARCELAS_MOCK: ParcelaMock[] = [
+  {
+    id: "parc-1",
+    contratoCodigo: "#EMP-2026-002",
+    clienteNome: "Carlos Eduardo Costa",
+    clienteCpf: "456.789.012-22",
+    numeroParcela: 2,
+    totalParcelas: 4,
+    dataVencimento: "15/07/2026",
+    valorOriginal: 450.0,
+    diasAtraso: 14,
+    status: "ATRASADA",
+  },
+  {
+    id: "parc-2",
+    contratoCodigo: "#EMP-2026-001",
+    clienteNome: "Maria Oliveira Santos",
+    clienteCpf: "987.654.321-11",
+    numeroParcela: 4,
+    totalParcelas: 6,
+    dataVencimento: "29/07/2026",
+    valorOriginal: 400.0,
+    diasAtraso: 0,
+    status: "PENDENTE",
+  },
+  {
+    id: "parc-3",
+    contratoCodigo: "#EMP-2026-003",
+    clienteNome: "João da Silva Sauro",
+    clienteCpf: "123.456.789-00",
+    numeroParcela: 12,
+    totalParcelas: 12,
+    dataVencimento: "20/07/2026",
+    valorOriginal: 500.0,
+    diasAtraso: 0,
+    status: "PAGA",
+  },
+];
+
+export function BaixaParcelasScreen() {
+  const [filtroTab, setFiltroTab] = useState<"ATRASADAS" | "HOJE" | "TODAS">("ATRASADAS");
+
+  // Modal de Baixa de Pagamento
+  const [modalBaixaVisible, setModalBaixaVisible] = useState(false);
+  const [parcelaSelecionada, setParcelaSelecionada] = useState<ParcelaMock | null>(null);
+
+  // Formulário de Baixa
+  const [tipoBaixa, setTipoBaixa] = useState<"TOTAL" | "PARCIAL" | "RENEGOCIACAO">("TOTAL");
+  const [multaPorcentagem, setMultaPorcentagem] = useState("2"); // 2%
+  const [jurosMoraPorDia, setJurosMoraPorDia] = useState("0.1"); // 0.1% ao dia
+  const [valorPagoInput, setValorPagoInput] = useState("");
+  const [formaPagamento, setFormaPagamento] = useState("PIX");
+  const [salvando, setSalvando] = useState(false);
+
+  // Modal de Recibo Digital Instantâneo
+  const [modalReciboVisible, setModalReciboVisible] = useState(false);
+  const [dadosRecibo, setDadosRecibo] = useState<any>(null);
+
+  function abrirModalBaixa(parcela: ParcelaMock) {
+    setParcelaSelecionada(parcela);
+
+    // Calcular valor sugerido com juros/multa se houver atraso
+    let valorSugerido = parcela.valorOriginal;
+    if (parcela.diasAtraso > 0) {
+      const valorMulta = parcela.valorOriginal * (parseFloat(multaPorcentagem) / 100);
+      const valorJuros =
+        parcela.valorOriginal * (parseFloat(jurosMoraPorDia) / 100) * parcela.diasAtraso;
+      valorSugerido += valorMulta + valorJuros;
+    }
+
+    setValorPagoInput(valorSugerido.toFixed(2));
+    setModalBaixaVisible(true);
+  }
+
+  async function handleConfirmarBaixa() {
+    if (!parcelaSelecionada || !valorPagoInput) {
+      Alert.alert("Atenção", "Preencha o valor pago para efetivar a baixa.");
+      return;
+    }
+
+    setSalvando(true);
+
+    try {
+      // REGRA DO PROJETO: Não criar tabela de pagamentos.
+      // Atualizamos diretamente o registro da tabela 'parcelas'.
+      // TODO: Integrar Supabase UPDATE parcelas SET status_pagamento = 'PAGA'
+      const { error } = await supabase
+        .from("parcelas")
+        .update({
+          status_pagamento: "PAGA",
+        })
+        .eq("id", parcelaSelecionada.id);
+
+      const recibo = {
+        codigoRecibo: `REC-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+        cliente: parcelaSelecionada.clienteNome,
+        cpf: parcelaSelecionada.clienteCpf,
+        contrato: parcelaSelecionada.contratoCodigo,
+        parcelaNum: `${parcelaSelecionada.numeroParcela}/${parcelaSelecionada.totalParcelas}`,
+        valorRecebido: parseFloat(valorPagoInput.replace(",", ".")),
+        formaPagamento: formaPagamento,
+        dataHora: new Date().toLocaleString("pt-BR"),
+      };
+
+      setDadosRecibo(recibo);
+      setModalBaixaVisible(false);
+      setModalReciboVisible(true);
+    } catch (err: any) {
+      Alert.alert("Erro", "Não foi possível registrar a baixa da parcela.");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.container}>
+        {/* Header */}
+        <View style={styles.header}>
+          <Text style={styles.titulo}>Painel de Cobrança & Baixa</Text>
+          <Text style={styles.subtitulo}>
+            Dê baixa total, parcial ou renegocie parcelas em atraso
+          </Text>
+        </View>
+
+        {/* METRICAS DE STATUS DAS PARCELAS */}
+        <View style={styles.metricsRow}>
+          <View style={[styles.metricCard, styles.metricCardDanger]}>
+            <Text style={styles.metricLabelDanger}>EM ATRASO</Text>
+            <Text style={styles.metricValueDanger}>R$ 1.850,00</Text>
+            <Text style={styles.metricSubDanger}>🔴 6 parcelas</Text>
+          </View>
+
+          <View style={styles.metricCard}>
+            <Text style={styles.metricLabel}>VENCEM HOJE</Text>
+            <Text style={styles.metricValueWarning}>R$ 400,00</Text>
+            <Text style={styles.metricSub}>🟡 1 parcela</Text>
+          </View>
+
+          <View style={styles.metricCard}>
+            <Text style={styles.metricLabel}>PAGAS NO MÊS</Text>
+            <Text style={styles.metricValueSuccess}>R$ 12.400,00</Text>
+            <Text style={styles.metricSubSuccess}>🟢 31 parcelas</Text>
+          </View>
+        </View>
+
+        {/* TABS DE FILTRO */}
+        <View style={styles.filterTabsGroup}>
+          <TouchableOpacity
+            style={[styles.filterTab, filtroTab === "ATRASADAS" && styles.filterTabAtiva]}
+            onPress={() => setFiltroTab("ATRASADAS")}
+          >
+            <Text
+              style={[styles.filterTabText, filtroTab === "ATRASADAS" && styles.filterTabTextAtivo]}
+            >
+              Em Atraso (6)
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.filterTab, filtroTab === "HOJE" && styles.filterTabAtiva]}
+            onPress={() => setFiltroTab("HOJE")}
+          >
+            <Text style={[styles.filterTabText, filtroTab === "HOJE" && styles.filterTabTextAtivo]}>
+              Hoje / Semana
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.filterTab, filtroTab === "TODAS" && styles.filterTabAtiva]}
+            onPress={() => setFiltroTab("TODAS")}
+          >
+            <Text
+              style={[styles.filterTabText, filtroTab === "TODAS" && styles.filterTabTextAtivo]}
+            >
+              Todas
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* LISTA DE PARCELAS */}
+        <FlatList
+          data={PARCELAS_MOCK}
+          keyExtractor={(item: ParcelaMock) => item.id}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.listContent}
+          renderItem={({ item }: { item: ParcelaMock }) => (
+            <View style={styles.cardParcela}>
+              <View style={styles.cardParcelaHeader}>
+                <View>
+                  <Text style={styles.clienteNome}>{item.clienteNome}</Text>
+                  <Text style={styles.contratoSub}>
+                    {item.contratoCodigo} • Parcela {item.numeroParcela}/{item.totalParcelas}
+                  </Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.statusBadge,
+                    item.status === "ATRASADA" && styles.badgeAtrasada,
+                    item.status === "PENDENTE" && styles.badgePendente,
+                    item.status === "PAGA" && styles.badgePaga,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.statusBadgeText,
+                      item.status === "ATRASADA" && styles.textAtrasada,
+                      item.status === "PENDENTE" && styles.textPendente,
+                      item.status === "PAGA" && styles.textPaga,
+                    ]}
+                  >
+                    {item.status === "ATRASADA" && `🔴 ${item.diasAtraso} dias em atraso`}
+                    {item.status === "PENDENTE" && "🟡 Vence em breve"}
+                    {item.status === "PAGA" && "🟢 Quitada"}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.divisor} />
+
+              <View style={styles.rowValores}>
+                <View>
+                  <Text style={styles.valLabel}>Vencimento:</Text>
+                  <Text style={styles.valData}>{item.dataVencimento}</Text>
+                </View>
+
+                <View style={{ alignItems: "flex-end" }}>
+                  <Text style={styles.valLabel}>Valor Original:</Text>
+                  <Text style={styles.valOriginal}>R$ {item.valorOriginal.toFixed(2)}</Text>
+                </View>
+              </View>
+
+              {item.status !== "PAGA" && (
+                <TouchableOpacity
+                  style={styles.btnDarBaixa}
+                  onPress={() => abrirModalBaixa(item)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.btnDarBaixaTexto}>REGISTRAR BAIXA / PAGAMENTO</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        />
+      </View>
+
+      {/* MODAL DE REGISTRO DE PAGAMENTO */}
+      <Modal
+        visible={modalBaixaVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setModalBaixaVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBaixaContent}>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalBaixaTitulo}>Registrar Baixa de Parcela</Text>
+              <Text style={styles.modalBaixaSub}>
+                {parcelaSelecionada?.clienteNome} ({parcelaSelecionada?.contratoCodigo})
+              </Text>
+
+              {/* Opções de Tipo de Baixa */}
+              <Text style={styles.inputLabelModal}>Tipo de Liquidação</Text>
+              <View style={styles.pillsGroupModal}>
+                <TouchableOpacity
+                  style={[styles.pillModal, tipoBaixa === "TOTAL" && styles.pillModalAtiva]}
+                  onPress={() => setTipoBaixa("TOTAL")}
+                >
+                  <Text
+                    style={[styles.pillModalText, tipoBaixa === "TOTAL" && styles.pillModalTextAtiva]}
+                  >
+                    Baixa Total
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.pillModal, tipoBaixa === "PARCIAL" && styles.pillModalAtiva]}
+                  onPress={() => setTipoBaixa("PARCIAL")}
+                >
+                  <Text
+                    style={[
+                      styles.pillModalText,
+                      tipoBaixa === "PARCIAL" && styles.pillModalTextAtiva,
+                    ]}
+                  >
+                    Parcial
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.pillModal,
+                    tipoBaixa === "RENEGOCIACAO" && styles.pillModalAtiva,
+                  ]}
+                  onPress={() => setTipoBaixa("RENEGOCIACAO")}
+                >
+                  <Text
+                    style={[
+                      styles.pillModalText,
+                      tipoBaixa === "RENEGOCIACAO" && styles.pillModalTextAtiva,
+                    ]}
+                  >
+                    Renegociar
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Cálculo de Multa / Juros se atrasado */}
+              {parcelaSelecionada && parcelaSelecionada.diasAtraso > 0 && (
+                <View style={styles.boxCalculoJuros}>
+                  <Text style={styles.boxCalculoTitle}>
+                    ⚠️ Atraso detectado ({parcelaSelecionada.diasAtraso} dias)
+                  </Text>
+
+                  <View style={styles.rowJurosInput}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.labelSubJuros}>Multa por Atraso (%)</Text>
+                      <TextInput
+                        style={styles.inputJuros}
+                        keyboardType="numeric"
+                        value={multaPorcentagem}
+                        onChangeText={setMultaPorcentagem}
+                      />
+                    </View>
+
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.labelSubJuros}>Juros/Dia (%)</Text>
+                      <TextInput
+                        style={styles.inputJuros}
+                        keyboardType="numeric"
+                        value={jurosMoraPorDia}
+                        onChangeText={setJurosMoraPorDia}
+                      />
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {/* Valor Efetivamente Pago */}
+              <View style={styles.inputGroupModal}>
+                <Text style={styles.inputLabelModal}>Valor Efetivamente Recebido (R$)</Text>
+                <TextInput
+                  style={styles.inputValorPago}
+                  keyboardType="numeric"
+                  value={valorPagoInput}
+                  onChangeText={setValorPagoInput}
+                />
+              </View>
+
+              {/* Forma de Pagamento */}
+              <Text style={styles.inputLabelModal}>Forma de Recebimento</Text>
+              <View style={styles.pillsGroupModal}>
+                {["PIX", "DINHEIRO", "TRANSFERENCIA"].map((forma) => (
+                  <TouchableOpacity
+                    key={forma}
+                    style={[
+                      styles.pillModal,
+                      formaPagamento === forma && styles.pillModalAtiva,
+                    ]}
+                    onPress={() => setFormaPagamento(forma)}
+                  >
+                    <Text
+                      style={[
+                        styles.pillModalText,
+                        formaPagamento === forma && styles.pillModalTextAtiva,
+                      ]}
+                    >
+                      {forma}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Botões do Modal */}
+              <View style={styles.modalBotoesRow}>
+                <TouchableOpacity
+                  style={styles.btnModalCancelar}
+                  onPress={() => setModalBaixaVisible(false)}
+                >
+                  <Text style={styles.btnModalCancelarTexto}>Cancelar</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.btnModalConfirmar}
+                  onPress={handleConfirmarBaixa}
+                  disabled={salvando}
+                >
+                  {salvando ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.btnModalConfirmarTexto}>Confirmar & Gerar Recibo</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL DE RECIBO DIGITAL INSTANTÂNEO */}
+      <Modal
+        visible={modalReciboVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModalReciboVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalReciboContent}>
+            <View style={styles.reciboHeaderBadge}>
+              <Text style={styles.reciboHeaderBadgeText}>EMPRESA X • COMPROVANTE</Text>
+            </View>
+
+            <Text style={styles.reciboTitulo}>Recibo de Quitação Digital</Text>
+            <Text style={styles.reciboNum}>{dadosRecibo?.codigoRecibo}</Text>
+
+            <View style={styles.reciboBoxValores}>
+              <Text style={styles.reciboValorTexto}>
+                R$ {dadosRecibo?.valorRecebido?.toFixed(2)}
+              </Text>
+              <Text style={styles.reciboFormaTexto}>Forma: {dadosRecibo?.formaPagamento}</Text>
+            </View>
+
+            <View style={styles.reciboDetalhesList}>
+              <Text style={styles.reciboLinha}>
+                <Text style={styles.bold}>Cliente:</Text> {dadosRecibo?.cliente}
+              </Text>
+              <Text style={styles.reciboLinha}>
+                <Text style={styles.bold}>CPF:</Text> {dadosRecibo?.cpf}
+              </Text>
+              <Text style={styles.reciboLinha}>
+                <Text style={styles.bold}>Contrato:</Text> {dadosRecibo?.contrato}
+              </Text>
+              <Text style={styles.reciboLinha}>
+                <Text style={styles.bold}>Parcela:</Text> {dadosRecibo?.parcelaNum}
+              </Text>
+              <Text style={styles.reciboLinha}>
+                <Text style={styles.bold}>Data/Hora:</Text> {dadosRecibo?.dataHora}
+              </Text>
+            </View>
+
+            <View style={styles.reciboAcoesRow}>
+              <TouchableOpacity
+                style={styles.btnReciboShare}
+                onPress={() => {
+                  Alert.alert("WhatsApp", "Enviando recibo digital para o cliente via WhatsApp...");
+                  setModalReciboVisible(false);
+                }}
+              >
+                <Text style={styles.btnReciboShareTexto}>💬 Enviar por WhatsApp</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.btnReciboFechar}
+                onPress={() => setModalReciboVisible(false)}
+              >
+                <Text style={styles.btnReciboFecharTexto}>Concluir</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+  },
+  container: {
+    flex: 1,
+    padding: 16,
+  },
+  header: {
+    marginBottom: 16,
+  },
+  titulo: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  subtitulo: {
+    fontSize: 13,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  metricsRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 16,
+  },
+  metricCard: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  metricCardDanger: {
+    backgroundColor: "#FEE2E2",
+    borderColor: "#FCA5A5",
+  },
+  metricLabel: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: "#64748B",
+  },
+  metricLabelDanger: {
+    fontSize: 10,
+    fontWeight: "800",
+    color: "#991B1B",
+  },
+  metricValueDanger: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#DC2626",
+    marginTop: 4,
+  },
+  metricValueWarning: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#D97706",
+    marginTop: 4,
+  },
+  metricValueSuccess: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#16A34A",
+    marginTop: 4,
+  },
+  metricSub: {
+    fontSize: 11,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  metricSubDanger: {
+    fontSize: 11,
+    color: "#991B1B",
+    fontWeight: "700",
+    marginTop: 2,
+  },
+  metricSubSuccess: {
+    fontSize: 11,
+    color: "#15803D",
+    fontWeight: "700",
+    marginTop: 2,
+  },
+  filterTabsGroup: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 14,
+  },
+  filterTab: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: "#E2E8F0",
+    alignItems: "center",
+  },
+  filterTabAtiva: {
+    backgroundColor: "#1E3A8A",
+  },
+  filterTabText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#475569",
+  },
+  filterTabTextAtivo: {
+    color: "#FFFFFF",
+  },
+  listContent: {
+    gap: 12,
+    paddingBottom: 24,
+  },
+  cardParcela: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    elevation: 2,
+  },
+  cardParcelaHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  clienteNome: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  contratoSub: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  statusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  badgeAtrasada: {
+    backgroundColor: "#FEE2E2",
+  },
+  badgePendente: {
+    backgroundColor: "#FEF3C7",
+  },
+  badgePaga: {
+    backgroundColor: "#DCFCE7",
+  },
+  statusBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  textAtrasada: { color: "#DC2626" },
+  textPendente: { color: "#B45309" },
+  textPaga: { color: "#15803D" },
+
+  divisor: {
+    height: 1,
+    backgroundColor: "#F1F5F9",
+    marginVertical: 12,
+  },
+  rowValores: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+  valLabel: {
+    fontSize: 12,
+    color: "#64748B",
+  },
+  valData: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#1E293B",
+  },
+  valOriginal: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: "#1E3A8A",
+  },
+  btnDarBaixa: {
+    backgroundColor: "#16A34A",
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+    elevation: 2,
+  },
+  btnDarBaixaTexto: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.75)",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+  },
+  modalBaixaContent: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 20,
+    maxHeight: "90%",
+  },
+  modalBaixaTitulo: {
+    fontSize: 18,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  modalBaixaSub: {
+    fontSize: 13,
+    color: "#64748B",
+    marginBottom: 16,
+  },
+  inputLabelModal: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#334155",
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  pillsGroupModal: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 10,
+  },
+  pillModal: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+  },
+  pillModalAtiva: {
+    backgroundColor: "#1E3A8A",
+    borderColor: "#1E3A8A",
+  },
+  pillModalText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#475569",
+  },
+  pillModalTextAtiva: {
+    color: "#FFFFFF",
+  },
+  boxCalculoJuros: {
+    backgroundColor: "#FEF3C7",
+    borderRadius: 12,
+    padding: 12,
+    marginVertical: 10,
+    borderWidth: 1,
+    borderColor: "#FDE047",
+  },
+  boxCalculoTitle: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#B45309",
+    marginBottom: 8,
+  },
+  rowJurosInput: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  labelSubJuros: {
+    fontSize: 11,
+    color: "#78350F",
+    marginBottom: 4,
+  },
+  inputJuros: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#FCD34D",
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#78350F",
+  },
+  inputGroupModal: {
+    marginVertical: 6,
+  },
+  inputValorPago: {
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1.5,
+    borderColor: "#16A34A",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 20,
+    fontWeight: "800",
+    color: "#15803D",
+  },
+  modalBotoesRow: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 10,
+    marginTop: 20,
+  },
+  btnModalCancelar: {
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+  },
+  btnModalCancelarTexto: {
+    color: "#64748B",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  btnModalConfirmar: {
+    backgroundColor: "#16A34A",
+    paddingVertical: 12,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+  },
+  btnModalConfirmarTexto: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  modalReciboContent: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 24,
+    alignItems: "center",
+  },
+  reciboHeaderBadge: {
+    backgroundColor: "#1E3A8A",
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginBottom: 10,
+  },
+  reciboHeaderBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  reciboTitulo: {
+    fontSize: 18,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  reciboNum: {
+    fontSize: 12,
+    color: "#64748B",
+    marginBottom: 16,
+  },
+  reciboBoxValores: {
+    backgroundColor: "#DCFCE7",
+    borderWidth: 1,
+    borderColor: "#86EFAC",
+    borderRadius: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 24,
+    alignItems: "center",
+    marginBottom: 16,
+    width: "100%",
+  },
+  reciboValorTexto: {
+    fontSize: 26,
+    fontWeight: "900",
+    color: "#15803D",
+  },
+  reciboFormaTexto: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#166534",
+    marginTop: 2,
+  },
+  reciboDetalhesList: {
+    width: "100%",
+    backgroundColor: "#F8FAFC",
+    borderRadius: 12,
+    padding: 12,
+    gap: 6,
+    marginBottom: 20,
+  },
+  reciboLinha: {
+    fontSize: 13,
+    color: "#334155",
+  },
+  bold: {
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  reciboAcoesRow: {
+    width: "100%",
+    gap: 10,
+  },
+  btnReciboShare: {
+    backgroundColor: "#16A34A",
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  btnReciboShareTexto: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  btnReciboFechar: {
+    backgroundColor: "#F1F5F9",
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  btnReciboFecharTexto: {
+    color: "#475569",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+});
+</file>
+
+<file path="src/screens/Parcelas/ParcelasScreen.tsx">
+import React from "react";
+import { BaixaParcelasScreen } from "./BaixaParcelasScreen";
+
+export function ParcelasScreen(props: any) {
+  return <BaixaParcelasScreen {...props} />;
+}
+</file>
+
+<file path="src/services/supabase.ts">
+import "react-native-url-polyfill/auto";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { createClient } from "@supabase/supabase-js";
+import type { Database } from "@/types/database";
+
+// As variáveis EXPO_PUBLIC_* são lidas do arquivo .env na raiz do projeto
+// (copie o .env.example para .env e preencha com os dados do seu projeto Supabase:
+// Settings > API > Project URL / anon public key).
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? "";
+const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? "";
+
+if (!supabaseUrl || !supabaseAnonKey) {
+  // Não lançamos erro fatal aqui para não quebrar o bundler em dev,
+  // mas isso indica que o .env não foi configurado.
+  console.warn(
+    "[supabase] EXPO_PUBLIC_SUPABASE_URL ou EXPO_PUBLIC_SUPABASE_ANON_KEY não configurados. " +
+      "Verifique o arquivo .env na raiz do projeto."
+  );
+}
+
+export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    // AsyncStorage é obrigatório em React Native: sem isso, a sessão
+    // não persiste entre reaberturas do app.
+    storage: AsyncStorage,
+    autoRefreshToken: true,
+    persistSession: true,
+    // Em apps mobile não há URL de callback de navegador para detectar sessão.
+    detectSessionInUrl: false,
+  },
+});
+</file>
+
+<file path="src/types/database.ts">
+// Tipos espelhando exatamente as tabelas criadas no Supabase.
+// Quando você gerar os tipos automaticamente (supabase gen types typescript),
+// pode substituir este arquivo pelo gerado — a estrutura abaixo é o ponto de partida manual.
+
+export type TipoFilial = "MATRIZ" | "FILIAL";
+export type RolePerfil = "ADMIN" | "OPERADOR";
+export type StatusEmprestimo = "ATIVO" | "QUITADO" | "CANCELADO";
+export type StatusParcela = "PENDENTE" | "PAGA" | "ATRASADA";
+
+export interface Filial {
+  id: string;
+  nome: string;
+  cnpj: string;
+  tipo: TipoFilial;
+  matriz_id: string | null;
+}
+
+export interface Perfil {
+  id: string; // mesmo UUID do auth.users
+  nome: string;
+  role: RolePerfil;
+  filial_id: string | null;
+}
+
+export interface Cliente {
+  id: string;
+  cpf_cnpj: string;
+  nome: string;
+  telefone: string | null;
+  criado_em: string;
+}
+
+export interface Emprestimo {
+  id: string;
+  cliente_id: string;
+  filial_id: string;
+  usuario_id: string;
+  valor_principal: number;
+  taxa_juros_mensal: number;
+  status: StatusEmprestimo;
+  data_criacao: string;
+}
+
+export interface Parcela {
+  id: string;
+  emprestimo_id: string;
+  numero_parcela: number;
+  data_vencimento: string;
+  valor_parcela: number;
+  status_pagamento: StatusParcela;
+}
+
+// Retorno da função RPC verificar_status_cliente (ver conversa sobre a trava anti-inadimplência)
+export type StatusClienteGrupo = "LIBERADO" | "ATENCAO" | "BLOQUEADO";
+
+export interface Database {
+  public: {
+    Tables: {
+      filiais: { Row: Filial; Insert: Partial<Filial>; Update: Partial<Filial> };
+      perfis: { Row: Perfil; Insert: Partial<Perfil>; Update: Partial<Perfil> };
+      clientes: { Row: Cliente; Insert: Partial<Cliente>; Update: Partial<Cliente> };
+      emprestimos: { Row: Emprestimo; Insert: Partial<Emprestimo>; Update: Partial<Emprestimo> };
+      parcelas: { Row: Parcela; Insert: Partial<Parcela>; Update: Partial<Parcela> };
+    };
+  };
+}
+</file>
+
+<file path="supabase/migrations/20260729_rls_policies_and_rpc.sql">
+-- ==============================================================================
+-- PROJETO: App de Gerenciamento de Empréstimos (Empresa X)
+-- MÓDULO: Script de Políticas RLS (Row Level Security) e Função RPC Trava Anti-Inadimplência
+-- DATA: 29/07/2026
+-- ==============================================================================
+
+-- ------------------------------------------------------------------------------
+-- 1. FUNÇÕES AUXILIARES DE AUTENTICAÇÃO E PERFIL
+-- ------------------------------------------------------------------------------
+-- Retorna o role do usuário logado (ADMIN ou OPERADOR) da tabela public.perfis
+CREATE OR REPLACE FUNCTION public.get_user_role()
+RETURNS text
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT role FROM public.perfis WHERE id = auth.uid();
+$$;
+
+-- Retorna a filial_id vinculada ao usuário logado
+CREATE OR REPLACE FUNCTION public.get_user_filial_id()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT filial_id FROM public.perfis WHERE id = auth.uid();
+$$;
+
+-- ------------------------------------------------------------------------------
+-- 2. HABILITAR ROW LEVEL SECURITY (RLS) NAS TABELAS
+-- ------------------------------------------------------------------------------
+ALTER TABLE public.perfis ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.filiais ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.clientes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.emprestimos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.parcelas ENABLE ROW LEVEL SECURITY;
+
+-- ------------------------------------------------------------------------------
+-- 3. POLÍTICAS RLS POR TABELA
+-- ------------------------------------------------------------------------------
+
+-- ---------------------------------------------------
+-- 3.1 TABELA: perfis
+-- ---------------------------------------------------
+DROP POLICY IF EXISTS "Usuário lê próprio perfil ou Admin lê todos" ON public.perfis;
+CREATE POLICY "Usuário lê próprio perfil ou Admin lê todos"
+ON public.perfis FOR SELECT
+USING (id = auth.uid() OR public.get_user_role() = 'ADMIN');
+
+DROP POLICY IF EXISTS "Admin gerencia todos os perfis" ON public.perfis;
+CREATE POLICY "Admin gerencia todos os perfis"
+ON public.perfis FOR ALL
+USING (public.get_user_role() = 'ADMIN');
+
+-- ---------------------------------------------------
+-- 3.2 TABELA: filiais
+-- ---------------------------------------------------
+DROP POLICY IF EXISTS "Operador vê sua filial e Admin vê todas" ON public.filiais;
+CREATE POLICY "Operador vê sua filial e Admin vê todas"
+ON public.filiais FOR SELECT
+USING (id = public.get_user_filial_id() OR public.get_user_role() = 'ADMIN');
+
+DROP POLICY IF EXISTS "Admin gerencia filiais" ON public.filiais;
+CREATE POLICY "Admin gerencia filiais"
+ON public.filiais FOR ALL
+USING (public.get_user_role() = 'ADMIN');
+
+-- ---------------------------------------------------
+-- 3.3 TABELA: clientes
+-- ---------------------------------------------------
+-- Clientes podem ser consultados por qualquer operador autenticado (necessário para consulta preventiva por CPF)
+DROP POLICY IF EXISTS "Usuários autenticados leem clientes" ON public.clientes;
+CREATE POLICY "Usuários autenticados leem clientes"
+ON public.clientes FOR SELECT
+TO authenticated
+USING (true);
+
+DROP POLICY IF EXISTS "Usuários autenticados cadastram clientes" ON public.clientes;
+CREATE POLICY "Usuários autenticados cadastram clientes"
+ON public.clientes FOR INSERT
+TO authenticated
+WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Admin gerencia clientes completas" ON public.clientes;
+CREATE POLICY "Admin gerencia clientes completas"
+ON public.clientes FOR ALL
+USING (public.get_user_role() = 'ADMIN');
+
+-- ---------------------------------------------------
+-- 3.4 TABELA: emprestimos
+-- ---------------------------------------------------
+DROP POLICY IF EXISTS "Operador lê empréstimos da sua filial" ON public.emprestimos;
+CREATE POLICY "Operador lê empréstimos da sua filial"
+ON public.emprestimos FOR SELECT
+USING (
+  filial_id = public.get_user_filial_id() 
+  OR public.get_user_role() = 'ADMIN'
+);
+
+DROP POLICY IF EXISTS "Operador insere empréstimos na sua filial" ON public.emprestimos;
+CREATE POLICY "Operador insere empréstimos na sua filial"
+ON public.emprestimos FOR INSERT
+WITH CHECK (
+  filial_id = public.get_user_filial_id() 
+  OR public.get_user_role() = 'ADMIN'
+);
+
+DROP POLICY IF EXISTS "Operador atualiza empréstimos da sua filial" ON public.emprestimos;
+CREATE POLICY "Operador atualiza empréstimos da sua filial"
+ON public.emprestimos FOR UPDATE
+USING (
+  filial_id = public.get_user_filial_id() 
+  OR public.get_user_role() = 'ADMIN'
+);
+
+DROP POLICY IF EXISTS "Admin acesso total a empréstimos" ON public.emprestimos;
+CREATE POLICY "Admin acesso total a empréstimos"
+ON public.emprestimos FOR ALL
+USING (public.get_user_role() = 'ADMIN');
+
+-- ---------------------------------------------------
+-- 3.5 TABELA: parcelas
+-- ---------------------------------------------------
+DROP POLICY IF EXISTS "Operador lê parcelas da sua filial" ON public.parcelas;
+CREATE POLICY "Operador lê parcelas da sua filial"
+ON public.parcelas FOR SELECT
+USING (
+  EXISTS (
+    SELECT 1 FROM public.emprestimos e
+    WHERE e.id = parcelas.emprestimo_id
+      AND (e.filial_id = public.get_user_filial_id() OR public.get_user_role() = 'ADMIN')
+  )
+);
+
+DROP POLICY IF EXISTS "Operador insere parcelas da sua filial" ON public.parcelas;
+CREATE POLICY "Operador insere parcelas da sua filial"
+ON public.parcelas FOR INSERT
+WITH CHECK (
+  EXISTS (
+    SELECT 1 FROM public.emprestimos e
+    WHERE e.id = parcelas.emprestimo_id
+      AND (e.filial_id = public.get_user_filial_id() OR public.get_user_role() = 'ADMIN')
+  )
+);
+
+DROP POLICY IF EXISTS "Operador atualiza/baixa parcelas da sua filial" ON public.parcelas;
+CREATE POLICY "Operador atualiza/baixa parcelas da sua filial"
+ON public.parcelas FOR UPDATE
+USING (
+  EXISTS (
+    SELECT 1 FROM public.emprestimos e
+    WHERE e.id = parcelas.emprestimo_id
+      AND (e.filial_id = public.get_user_filial_id() OR public.get_user_role() = 'ADMIN')
+  )
+);
+
+DROP POLICY IF EXISTS "Admin acesso total a parcelas" ON public.parcelas;
+CREATE POLICY "Admin acesso total a parcelas"
+ON public.parcelas FOR ALL
+USING (public.get_user_role() = 'ADMIN');
+
+-- ------------------------------------------------------------------------------
+-- 4. FUNÇÃO RPC: verificar_status_cliente (TRAVA ANTI-INADIMPLÊNCIA GLOBAL)
+-- ------------------------------------------------------------------------------
+-- Esta função verifica se um CPF possui alguma parcela com status 'ATRASADA'
+-- em QUALQUER filial do grupo Empresa X.
+-- Usa SECURITY DEFINER para ultrapassar a restrição do RLS da filial do operador.
+CREATE OR REPLACE FUNCTION public.verificar_status_cliente(p_cpf_cnpj TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_bloqueado BOOLEAN;
+BEGIN
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.clientes c
+    INNER JOIN public.emprestimos e ON e.cliente_id = c.id
+    INNER JOIN public.parcelas p ON p.emprestimo_id = e.id
+    WHERE regexp_replace(c.cpf_cnpj, '\D', '', 'g') = regexp_replace(p_cpf_cnpj, '\D', '', 'g')
+      AND p.status_pagamento = 'ATRASADA'
+  ) INTO v_bloqueado;
+
+  RETURN v_bloqueado; -- Retorna TRUE se bloqueado por inadimplência, FALSE se limpo.
+END;
+$$;
+
+-- ------------------------------------------------------------------------------
+-- 5. FUNÇÃO RPC COMPLEMENTAR: obter_status_detalhado_cliente
+-- ------------------------------------------------------------------------------
+-- Retorna os três status descritos no planejamento (BLOQUEADO, ATENCAO, LIBERADO)
+CREATE OR REPLACE FUNCTION public.obter_status_detalhado_cliente(p_cpf_cnpj TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_possui_atrasada BOOLEAN;
+  v_possui_ativo BOOLEAN;
+BEGIN
+  -- 1. Verifica se há parcelas atrasadas em qualquer filial
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.clientes c
+    INNER JOIN public.emprestimos e ON e.cliente_id = c.id
+    INNER JOIN public.parcelas p ON p.emprestimo_id = e.id
+    WHERE regexp_replace(c.cpf_cnpj, '\D', '', 'g') = regexp_replace(p_cpf_cnpj, '\D', '', 'g')
+      AND p.status_pagamento = 'ATRASADA'
+  ) INTO v_possui_atrasada;
+
+  IF v_possui_atrasada THEN
+    RETURN 'BLOQUEADO';
+  END IF;
+
+  -- 2. Verifica se há empréstimos ativos em dia em qualquer filial
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.clientes c
+    INNER JOIN public.emprestimos e ON e.cliente_id = c.id
+    WHERE regexp_replace(c.cpf_cnpj, '\D', '', 'g') = regexp_replace(p_cpf_cnpj, '\D', '', 'g')
+      AND e.status = 'ATIVO'
+  ) INTO v_possui_ativo;
+
+  IF v_possui_ativo THEN
+    RETURN 'ATENCAO';
+  END IF;
+
+  -- 3. Sem parcelas em atraso nem empréstimos ativos pendentes
+  RETURN 'LIBERADO';
+END;
+$$;
+</file>
+
+<file path=".env.example">
+# Copie este arquivo para ".env" e preencha com os valores reais
+# do seu projeto Supabase (Settings > API).
+# NUNCA commite o arquivo ".env" real no Git.
+
+EXPO_PUBLIC_SUPABASE_URL=https://SEU-PROJETO.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=SUA_ANON_KEY_AQUI
+</file>
+
+<file path=".gitignore">
+node_modules/
+.expo/
+dist/
+web-build/
+.env
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.metro-health-check*
+</file>
+
+<file path="app.json">
+{
+  "expo": {
+    "name": "Gestão de Empréstimos",
+    "slug": "emprestimo-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#ffffff"
+    },
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.adrianos.emprestimoapp"
+    },
+    "android": {
+      "package": "com.adrianos.emprestimoapp"
+    },
+    "web": {
+      "bundler": "metro"
+    }
+  }
+}
+</file>
+
+<file path="App.tsx">
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AuthProvider } from "@/hooks/useAuth";
+import { RootNavigator } from "@/navigation/RootNavigator";
+
+const queryClient = new QueryClient();
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <StatusBar style="auto" />
+          <RootNavigator />
+        </AuthProvider>
+      </QueryClientProvider>
+    </SafeAreaProvider>
+  );
+}
+</file>
+
+<file path="babel.config.js">
+module.exports = function (api) {
+  api.cache(true);
+  return {
+    presets: ["babel-preset-expo"],
+    plugins: [
+      [
+        "module-resolver",
+        {
+          root: ["./"],
+          alias: {
+            "@": "./src",
+          },
+        },
+      ],
+    ],
+  };
+};
+</file>
+
+<file path="package.json">
+{
+  "name": "emprestimo-app",
+  "version": "1.0.0",
+  "main": "node_modules/expo/AppEntry.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web"
+  },
+  "dependencies": {
+    "expo": "~51.0.0",
+    "expo-status-bar": "~1.12.1",
+    "react": "18.2.0",
+    "react-native": "0.74.5",
+
+    "@supabase/supabase-js": "^2.45.4",
+    "react-native-url-polyfill": "^2.0.0",
+
+    "@react-navigation/native": "^6.1.18",
+    "@react-navigation/native-stack": "^6.11.0",
+    "@react-navigation/bottom-tabs": "^6.6.1",
+    "react-native-screens": "~3.31.1",
+    "react-native-safe-area-context": "4.10.5",
+
+    "@react-native-async-storage/async-storage": "1.23.1",
+
+    "@tanstack/react-query": "^5.59.0",
+    "react-hook-form": "^7.53.0",
+    "zod": "^3.23.8",
+    "@hookform/resolvers": "^3.9.0",
+
+    "expo-print": "~13.0.1",
+    "expo-sharing": "~12.0.1"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.24.0",
+    "babel-plugin-module-resolver": "^5.0.2",
+    "typescript": "~5.3.3",
+    "@types/react": "~18.2.79"
+  },
+  "private": true
+}
+</file>
+
+<file path="README.md">
+# Emprestimo App
+
+App mobile (React Native + Expo + TypeScript) para gestão de empréstimos — Matriz + Filiais.
+
+## Como rodar
+
+Este projeto já vem com a estrutura, `package.json` e código-fonte prontos.
+Como o ambiente que gerou este projeto não tem acesso à internet, você precisa
+instalar as dependências localmente:
+
+```bash
+cd emprestimo-app
+npm install
+```
+
+Depois, configure as variáveis de ambiente:
+
+```bash
+cp .env.example .env
+# edite .env com a URL e a anon key do seu projeto Supabase (Settings > API)
+```
+
+E rode:
+
+```bash
+npx expo start
+```
+
+## Estrutura de pastas
+
+```
+emprestimo-app/
+├── App.tsx
+├── app.json
+├── babel.config.js
+├── tsconfig.json
+├── package.json
+├── .env.example
+└── src/
+    ├── components/        # componentes reutilizáveis (vazio por enquanto)
+    ├── screens/
+    │   ├── Auth/
+    │   │   └── LoginScreen.tsx
+    │   ├── Dashboard/
+    │   │   └── DashboardScreen.tsx
+    │   ├── Clientes/
+    │   │   └── ClientesScreen.tsx
+    │   ├── Emprestimos/
+    │   │   └── EmprestimosScreen.tsx
+    │   └── Parcelas/
+    │       └── ParcelasScreen.tsx
+    ├── navigation/
+    │   ├── AuthStack.tsx
+    │   ├── AppStack.tsx
+    │   └── RootNavigator.tsx
+    ├── services/
+    │   └── supabase.ts
+    ├── hooks/
+    │   └── useAuth.tsx
+    ├── types/
+    │   └── database.ts
+    └── utils/              # helpers (vazio por enquanto)
+```
+
+## Pendências conhecidas (discutidas no design)
+
+- Login é por e-mail (Supabase Auth nativo). Login por CPF precisa de uma resolução
+  CPF → e-mail antes do `signInWithPassword` (ver comentário em `LoginScreen.tsx`).
+- A função RPC `verificar_status_cliente` usada em `ClientesScreen.tsx` ainda
+  precisa ser criada no Supabase (SECURITY DEFINER, faz a checagem cross-filial).
+- RLS (row-level security) ainda não foi definido nas tabelas.
+- Tabela `pagamentos` (histórico de baixas parciais/renegociação) ainda não existe no schema.
+</file>
+
+<file path="tsconfig.json">
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "esnext",
+    "lib": ["dom", "esnext"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "moduleResolution": "bundler",
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": ["**/*.ts", "**/*.tsx"]
+}
+</file>
+
+</files>
