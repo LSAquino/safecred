@@ -633,6 +633,16 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   header: {
+    backgroundColor: "#FFFFFF",
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
     marginBottom: 16,
   },
   titulo: {

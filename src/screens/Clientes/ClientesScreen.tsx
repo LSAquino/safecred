@@ -133,7 +133,7 @@ export function ClientesScreen({ navigation }: any) {
       <View style={styles.container}>
         {/* Header com Ação Principal */}
         <View style={styles.headerRow}>
-          <View>
+          <View style={{ flex: 1, paddingRight: 10 }}>
             <Text style={styles.tituloPagina}>Gestão de Clientes</Text>
             <Text style={styles.subtituloPagina}>Consulta preventiva & Trava CPF</Text>
           </View>
@@ -277,6 +277,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    backgroundColor: "#FFFFFF",
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
     marginBottom: 16,
   },
   tituloPagina: {
