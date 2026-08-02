@@ -74,6 +74,7 @@ supabase/
 app.json
 App.tsx
 babel.config.js
+metro.config.js
 package.json
 README.md
 tsconfig.json
@@ -865,17 +866,37 @@ export function CadastroClienteScreen({ navigation }: any) {
 
     setSalvando(true);
     try {
-      // TODO: Integrar Supabase (Inserção na tabela public.clientes)
+      // Limpa a formatação do CPF/CNPJ (removendo pontos e traços)
+      const cpfCnpjLimpo = cpfCnpj.replace(/\D/g, "");
+
       const { error } = await supabase.from("clientes").insert({
-        nome,
-        cpf_cnpj: cpfCnpj,
-        telefone,
+        nome: nome.trim(),
+        cpf_cnpj: cpfCnpjLimpo,
+        telefone: telefone.trim(),
       });
 
       if (error) {
-        Alert.alert("Erro ao Cadastrar", error.message);
+        if (
+          error.code === "23505" ||
+          (error as any).status === 409 ||
+          error.message?.toLowerCase().includes("duplicate") ||
+          error.message?.toLowerCase().includes("unique constraint")
+        ) {
+          Alert.alert("Erro", "Este CPF/CNPJ já está cadastrado no sistema.");
+        } else {
+          Alert.alert("Erro ao Cadastrar", error.message);
+        }
       } else {
-        Alert.alert("Sucesso!", "Cliente cadastrado com sucesso na base da Empresa X.");
+        Alert.alert("Sucesso!", "Cliente cadastrado com sucesso.", [
+          {
+            text: "OK",
+            onPress: () => {
+              if (navigation && typeof navigation.goBack === "function") {
+                navigation.goBack();
+              }
+            },
+          },
+        ]);
         if (navigation && typeof navigation.goBack === "function") {
           navigation.goBack();
         }
@@ -1287,7 +1308,7 @@ const styles = StyleSheet.create({
 </file>
 
 <file path="src/screens/Clientes/ClientesScreen.tsx">
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -1300,59 +1321,53 @@ import {
   Alert,
 } from "react-native";
 import { supabase } from "@/services/supabase";
+import type { Cliente, StatusClienteGrupo } from "@/types/database";
 
-export type StatusClienteGrupo = "LIBERADO" | "ATENCAO" | "BLOQUEADO";
-
-export interface ClienteMock {
-  id: string;
+export interface ResultadoPesquisaCpf {
+  id?: string;
   cpf_cnpj: string;
   nome: string;
-  telefone: string;
-  filial_origem: string;
+  telefone?: string;
   status: StatusClienteGrupo;
   detalhe_status?: string;
 }
 
-const CLIENTES_EXEMPLO: ClienteMock[] = [
-  {
-    id: "1",
-    nome: "João da Silva Sauro",
-    cpf_cnpj: "123.456.789-00",
-    telefone: "(11) 98765-4321",
-    filial_origem: "Filial Y",
-    status: "LIBERADO",
-    detalhe_status: "Sem histórico negativo em nenhuma unidade do grupo.",
-  },
-  {
-    id: "2",
-    nome: "Maria Oliveira Santos",
-    cpf_cnpj: "987.654.321-11",
-    telefone: "(11) 99988-7766",
-    filial_origem: "Filial Z",
-    status: "ATENCAO",
-    detalhe_status: "Possui 1 contrato ativo em dia na Filial Z (Restam R$ 1.200).",
-  },
-  {
-    id: "3",
-    nome: "Carlos Eduardo Costa",
-    cpf_cnpj: "456.789.012-22",
-    telefone: "(21) 97111-2233",
-    filial_origem: "Filial W",
-    status: "BLOQUEADO",
-    detalhe_status: "ALERTA: Parcela vencida há 14 dias na Filial W (Valor R$ 450,00).",
-  },
-];
-
 export function ClientesScreen({ navigation }: any) {
   const [busca, setBusca] = useState("");
   const [buscando, setBuscando] = useState(false);
-  const [resultadoPesquisaCpf, setResultadoPesquisaCpf] = useState<ClienteMock | null>(null);
+  const [resultadoPesquisaCpf, setResultadoPesquisaCpf] = useState<ResultadoPesquisaCpf | null>(null);
 
-  const [listaClientes, setListaClientes] = useState<ClienteMock[]>(CLIENTES_EXEMPLO);
+  const [listaClientes, setListaClientes] = useState<Cliente[]>([]);
+  const [carregando, setCarregando] = useState(false);
+
+  useEffect(() => {
+    async function carregarClientes() {
+      setCarregando(true);
+      try {
+        const { data, error } = await supabase
+          .from("clientes")
+          .select("*")
+          .order("criado_em", { ascending: false });
+
+        if (error) {
+          Alert.alert("Erro", "Não foi possível carregar a lista de clientes.");
+          console.error("Erro Supabase:", error);
+        } else {
+          setListaClientes(data || []);
+        }
+      } catch (err: any) {
+        console.error("Erro ao carregar clientes:", err);
+      } finally {
+        setCarregando(false);
+      }
+    }
+
+    carregarClientes();
+  }, []);
 
   async function handleBuscarCpfGlobal() {
     if (!busca.trim()) {
-      Alert.alert("Atenção", "Digite um CPF/CNPJ para realizar a checagem global.");
+      Alert.alert("Atenção", "Digite um CPF/CNPJ para realizar a checagem.");
       return;
     }
 
@@ -1360,32 +1375,56 @@ export function ClientesScreen({ navigation }: any) {
     setResultadoPesquisaCpf(null);
 
     try {
-      // TODO: Integrar Supabase RPC real (verificar_status_cliente / obter_status_detalhado_cliente)
-      const { data: statusRpc, error } = await supabase.rpc("obter_status_detalhado_cliente", {
+      const cpfBuscaLimpo = busca.replace(/\D/g, "");
+
+      // 1. Chamar a RPC real para obter o status detalhado
+      const { data: statusRpc, error: errorRpc } = await supabase.rpc("obter_status_detalhado_cliente", {
         p_cpf_cnpj: busca,
       });
 
-      // Simulação para o estado local caso não haja banco conectado ainda
-      const clienteEncontrado = listaClientes.find(
-        (c: ClienteMock) => c.cpf_cnpj.replace(/\D/g, "") === busca.replace(/\D/g, "")
-      );
-
-      if (clienteEncontrado) {
-        setResultadoPesquisaCpf(clienteEncontrado);
-      } else {
-        // Se for novo CPF sem cadastro, simula status LIBERADO
-        setResultadoPesquisaCpf({
-          id: "novo",
-          nome: "Novo Cliente Não Cadastrado",
-          cpf_cnpj: busca,
-          telefone: "-",
-          filial_origem: "Nenhuma",
-          status: (statusRpc as StatusClienteGrupo) || "LIBERADO",
-          detalhe_status: "CPF sem registros de inadimplência no grupo. Liberado para cadastro.",
-        });
+      if (errorRpc) {
+        Alert.alert("Erro na Consulta", errorRpc.message);
+        return;
       }
-    } catch (err) {
-      console.warn("Erro ao buscar no Supabase, usando simulação:", err);
+
+      const statusReal = (statusRpc as StatusClienteGrupo) || "LIBERADO";
+
+      // 2. Fazer SELECT id, nome FROM clientes WHERE cpf_cnpj = busca (ou limpo)
+      const { data: clienteBanco } = await supabase
+        .from("clientes")
+        .select("id, nome, cpf_cnpj, telefone")
+        .or(`cpf_cnpj.eq.${busca},cpf_cnpj.eq.${cpfBuscaLimpo}`)
+        .maybeSingle();
+
+      let nomeExibicao = "";
+      if (clienteBanco?.nome) {
+        nomeExibicao = clienteBanco.nome;
+      } else {
+        const clienteEncontrado = listaClientes.find(
+          (c) => c.cpf_cnpj.replace(/\D/g, "") === cpfBuscaLimpo
+        );
+        nomeExibicao = clienteEncontrado ? clienteEncontrado.nome : `CPF: ${busca} (Não Cadastrado)`;
+      }
+
+      let detalhe = "";
+      if (statusReal === "LIBERADO") {
+        detalhe = "CPF sem registros de inadimplência. Liberado para cadastro / novo empréstimo.";
+      } else if (statusReal === "ATENCAO") {
+        detalhe = "Possui contrato ativo em andamento no sistema.";
+      } else if (statusReal === "BLOQUEADO") {
+        detalhe = "ALERTA: Cliente com parcela em atraso / inadimplente.";
+      }
+
+      setResultadoPesquisaCpf({
+        id: clienteBanco?.id,
+        cpf_cnpj: busca,
+        nome: nomeExibicao,
+        telefone: clienteBanco?.telefone || "-",
+        status: statusReal,
+        detalhe_status: detalhe,
+      });
+    } catch (err: any) {
+      Alert.alert("Erro", err.message || "Não foi possível realizar a consulta do CPF.");
     } finally {
       setBuscando(false);
     }
@@ -1406,7 +1445,7 @@ export function ClientesScreen({ navigation }: any) {
         <View style={styles.headerRow}>
           <View>
             <Text style={styles.tituloPagina}>Gestão de Clientes</Text>
-            <Text style={styles.subtituloPagina}>Consulta preventiva & Trava global</Text>
+            <Text style={styles.subtituloPagina}>Consulta preventiva & Trava CPF</Text>
           </View>
           <TouchableOpacity
             style={styles.btnNovoCliente}
@@ -1417,9 +1456,9 @@ export function ClientesScreen({ navigation }: any) {
           </TouchableOpacity>
         </View>
 
-        {/* MÓDULO 1: TRAVA PREVENTIVA GLOBAL POR CPF/CNPJ */}
+        {/* MÓDULO 1: TRAVA PREVENTIVA ANTI-INADIMPLÊNCIA POR CPF/CNPJ */}
         <View style={styles.boxBuscaGlobal}>
-          <Text style={styles.boxBuscaTitle}>🔍 Trava Anti-Inadimplência (Cruzada)</Text>
+          <Text style={styles.boxBuscaTitle}>🔍 Trava Anti-Inadimplência (CPF)</Text>
           <Text style={styles.boxBuscaSub}>
             Pesquise o CPF antes de conceder um novo empréstimo.
           </Text>
@@ -1446,7 +1485,7 @@ export function ClientesScreen({ navigation }: any) {
             </TouchableOpacity>
           </View>
 
-          {/* ALERTA VISUAL INSTANTÂNEO SEGUNDO AS REGRAS DO PROJETO */}
+          {/* ALERTA VISUAL INSTANTÂNEO DE STATUS DO CPF */}
           {resultadoPesquisaCpf && (
             <View
               style={[
@@ -1493,62 +1532,43 @@ export function ClientesScreen({ navigation }: any) {
         {/* MÓDULO 2: LISTAGEM GERAL DE CLIENTES */}
         <Text style={styles.sectionTitle}>Carteira de Clientes</Text>
 
-        <FlatList
-          data={listaClientes}
-          keyExtractor={(item: ClienteMock) => item.id}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }: { item: ClienteMock }) => (
-            <View style={styles.clienteCard}>
-              <View style={styles.clienteCardHeader}>
-                <View style={styles.clienteInfoMain}>
-                  <Text style={styles.clienteNome}>{item.nome}</Text>
-                  <Text style={styles.clienteSubInfo}>
-                    CPF: {item.cpf_cnpj} • {item.filial_origem}
-                  </Text>
+        {carregando && listaClientes.length === 0 ? (
+          <ActivityIndicator size="large" color="#1E3A8A" style={{ marginTop: 20 }} />
+        ) : (
+          <FlatList
+            data={listaClientes}
+            keyExtractor={(item: Cliente) => item.id}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.listContent}
+            renderItem={({ item }: { item: Cliente }) => (
+              <View style={styles.clienteCard}>
+                <View style={styles.clienteCardHeader}>
+                  <View style={styles.clienteInfoMain}>
+                    <Text style={styles.clienteNome}>{item.nome}</Text>
+                    <Text style={styles.clienteSubInfo}>
+                      CPF: {item.cpf_cnpj}
+                    </Text>
+                  </View>
                 </View>
 
-                {/* Badge Visual de Status */}
-                <View
-                  style={[
-                    styles.badgeStatus,
-                    item.status === "LIBERADO" && styles.badgeLiberado,
-                    item.status === "ATENCAO" && styles.badgeAtenção,
-                    item.status === "BLOQUEADO" && styles.badgeBloqueado,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.badgeStatusText,
-                      item.status === "LIBERADO" && styles.textLiberado,
-                      item.status === "ATENCAO" && styles.textAtenção,
-                      item.status === "BLOQUEADO" && styles.textBloqueado,
-                    ]}
+                <View style={styles.clienteCardFooter}>
+                  <Text style={styles.clienteTelefone}>📞 {item.telefone || "Não informado"}</Text>
+                  <TouchableOpacity
+                    style={styles.btnFichaDetalhes}
+                    onPress={() =>
+                      Alert.alert(
+                        "Ficha do Cliente",
+                        `Exibindo histórico de ${item.nome}.\n\nTelefone: ${item.telefone || "Não informado"}\nCPF: ${item.cpf_cnpj}`
+                      )
+                    }
                   >
-                    {item.status === "LIBERADO" && "🟢 Liberado"}
-                    {item.status === "ATENCAO" && "🟡 Atenção"}
-                    {item.status === "BLOQUEADO" && "🔴 Bloqueado"}
-                  </Text>
+                    <Text style={styles.btnFichaTexto}>Ver Ficha</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
-
-              <View style={styles.clienteCardFooter}>
-                <Text style={styles.clienteTelefone}>📞 {item.telefone}</Text>
-                <TouchableOpacity
-                  style={styles.btnFichaDetalhes}
-                  onPress={() =>
-                    Alert.alert(
-                      "Ficha do Cliente",
-                      `Exibindo histórico de ${item.nome}.\n\nTelefone: ${item.telefone}\nUnidade: ${item.filial_origem}\n\nHistorico: 03 Empréstimos quitados com sucesso.`
-                    )
-                  }
-                >
-                  <Text style={styles.btnFichaTexto}>Ver Ficha</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-        />
+            )}
+          />
+        )}
       </View>
     </SafeAreaView>
   );
@@ -1782,7 +1802,7 @@ const styles = StyleSheet.create({
 </file>
 
 <file path="src/screens/Dashboard/DashboardScreen.tsx">
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -1792,25 +1812,118 @@ import {
   TouchableOpacity,
   RefreshControl,
 } from "react-native";
+import { supabase } from "@/services/supabase";
 import { useAuth } from "@/hooks/useAuth";
 
-export function DashboardScreen() {
-  const { perfil } = useAuth();
-  
-  // Para fins de demonstração visual completa de ambos os contextos,
-  // permitimos alternar a role caso perfil seja indefinido ou no preview.
-  const [roleSimulada, setRoleSimulada] = useState<"ADMIN" | "OPERADOR">(
-    perfil?.role ?? "ADMIN"
-  );
-
+export function DashboardScreen({ navigation }: any) {
+  const { session, perfil } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
 
-  const isAdmin = roleSimulada === "ADMIN";
+  const [totalEmprestado, setTotalEmprestado] = useState(0);
+  const [recebimentosHoje, setRecebimentosHoje] = useState(0);
+  const [qtdVencemHoje, setQtdVencemHoje] = useState(0);
+  const [qtdAtrasadas, setQtdAtrasadas] = useState(0);
 
-  function onRefresh() {
+  const [totalVencimentoSemana, setTotalVencimentoSemana] = useState(0);
+  const [qtdVencimentoSemana, setQtdVencimentoSemana] = useState(0);
+
+  async function carregarDashboard() {
+    try {
+      const hojeIso = new Date().toISOString().split("T")[0];
+
+      const hojeDate = new Date();
+      const daquiA7Dias = new Date();
+      daquiA7Dias.setDate(hojeDate.getDate() + 7);
+      const semanaIso = daquiA7Dias.toISOString().split("T")[0];
+
+      // a) SELECT valor_principal FROM emprestimos
+      let queryEmprestimos = supabase.from("emprestimos").select("valor_principal");
+      if (perfil?.role !== "ADMIN" && session?.user?.id) {
+        queryEmprestimos = queryEmprestimos.eq("usuario_id", session.user.id);
+      }
+
+      const { data: emprestimosData, error: errEmprestimos } = await queryEmprestimos;
+      if (!errEmprestimos && emprestimosData) {
+        const sumEmprestado = emprestimosData.reduce(
+          (acc, item) => acc + (Number(item.valor_principal) || 0),
+          0
+        );
+        setTotalEmprestado(sumEmprestado);
+      }
+
+      // b) SELECT *, emprestimos!inner(usuario_id) FROM parcelas
+      let queryParcelas = supabase
+        .from("parcelas")
+        .select("*, emprestimos!inner(usuario_id)");
+
+      if (perfil?.role !== "ADMIN" && session?.user?.id) {
+        queryParcelas = queryParcelas.eq("emprestimos.usuario_id", session.user.id);
+      }
+
+      const { data: parcelasData, error: errParcelas } = await queryParcelas;
+
+      if (!errParcelas && parcelasData) {
+        let sumRecebimentosHoje = 0;
+        let countVencemHoje = 0;
+        let countAtrasadas = 0;
+        let sumVencSemana = 0;
+        let countVencSemana = 0;
+
+        parcelasData.forEach((p: any) => {
+          const status = p.status_pagamento || "PENDENTE";
+          const dataVencStr = p.data_vencimento ? p.data_vencimento.split("T")[0] : "";
+          const valor = Number(p.valor_parcela) || 0;
+
+          // recebimentosHoje: Soma do valor_parcela onde status_pagamento === 'PAGA' ou 'PAGO'
+          if (status === "PAGA" || status === "PAGO") {
+            sumRecebimentosHoje += valor;
+          }
+
+          // qtdVencemHoje: Contagem onde status_pagamento === 'PENDENTE' e data_vencimento for exatamente a data de hoje
+          if (status === "PENDENTE" && dataVencStr === hojeIso) {
+            countVencemHoje += 1;
+          }
+
+          // qtdAtrasadas: Contagem onde status_pagamento === 'ATRASADA' ou (pendente com vencimento < hojeIso)
+          if (
+            status === "ATRASADA" ||
+            (status !== "PAGA" && status !== "PAGO" && dataVencStr && dataVencStr < hojeIso)
+          ) {
+            countAtrasadas += 1;
+          }
+
+          // Projeção Vencimentos da Semana
+          if (status !== "PAGA" && status !== "PAGO" && dataVencStr >= hojeIso && dataVencStr <= semanaIso) {
+            sumVencSemana += valor;
+            countVencSemana += 1;
+          }
+        });
+
+        setRecebimentosHoje(sumRecebimentosHoje);
+        setQtdVencemHoje(countVencemHoje);
+        setQtdAtrasadas(countAtrasadas);
+        setTotalVencimentoSemana(sumVencSemana);
+        setQtdVencimentoSemana(countVencSemana);
+      }
+    } catch (err: any) {
+      console.error("Erro ao carregar Dashboard:", err);
+    }
+  }
+
+  useEffect(() => {
+    carregarDashboard();
+  }, [session, perfil]);
+
+  async function onRefresh() {
     setRefreshing(true);
-    // TODO: Integrar Supabase (Recarregar KPIs do banco)
-    setTimeout(() => setRefreshing(false), 1000);
+    await carregarDashboard();
+    setRefreshing(false);
+  }
+
+  function navegarPara(tela: string) {
+    if (navigation && typeof navigation.navigate === "function") {
+      navigation.navigate(tela);
+    }
   }
 
   return (
@@ -1819,224 +1932,120 @@ export function DashboardScreen() {
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#1E3A8A"]} />}
       >
-        {/* Banner de Alternância Rápida de Visão (Admin x Operador) */}
-        <View style={styles.toggleContextoContainer}>
-          <Text style={styles.toggleContextoLabel}>Alternar Visão de Perfil:</Text>
-          <View style={styles.toggleButtonsGroup}>
-            <TouchableOpacity
-              style={[styles.toggleBtn, isAdmin && styles.toggleBtnAtivo]}
-              onPress={() => setRoleSimulada("ADMIN")}
-            >
-              <Text style={[styles.toggleBtnText, isAdmin && styles.toggleBtnTextAtivo]}>
-                Visão Admin (Matriz)
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.toggleBtn, !isAdmin && styles.toggleBtnAtivo]}
-              onPress={() => setRoleSimulada("OPERADOR")}
-            >
-              <Text style={[styles.toggleBtnText, !isAdmin && styles.toggleBtnTextAtivo]}>
-                Visão Vendedor (Filial)
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* User Greeting & Context Badge */}
+        {/* Header de Saudação Simples */}
         <View style={styles.headerUser}>
           <View>
             <Text style={styles.greetingTitle}>
-              Olá, {perfil?.nome ?? (isAdmin ? "Adriano (Admin)" : "Vendedor Carlos")}
+              Olá, {perfil?.nome ?? "Usuário"}
             </Text>
             <Text style={styles.greetingSub}>
-              {isAdmin
-                ? "Empresa X — Gestão Geral da Matriz"
-                : "Filial Y — Sua Carteira de Clientes"}
+              Painel Geral de Controle e Empréstimos
             </Text>
           </View>
-          <View style={[styles.badgeRole, isAdmin ? styles.badgeAdmin : styles.badgeOperador]}>
-            <Text style={[styles.badgeRoleText, isAdmin ? styles.badgeAdminText : styles.badgeOperadorText]}>
-              {isAdmin ? "MATRIZ (ADMIN)" : "FILIAL Y (OPERADOR)"}
+          <View style={styles.badgeSingleUser}>
+            <Text style={styles.badgeSingleUserText}>
+              {perfil?.role === "ADMIN" ? "ADMINISTRADOR" : "GESTAO DIRETA"}
             </Text>
           </View>
         </View>
 
-        {/* RENDERIZAÇÃO CONDICIONAL COM BASE NA ROLE */}
-        {isAdmin ? <DashboardAdminView /> : <DashboardOperadorView />}
+        {/* CARDS DE RESUMO DA OPERAÇÃO */}
+        <Text style={styles.sectionTitle}>Resumo da Operação</Text>
+        <View style={styles.kpiGrid}>
+          {/* Card Total Emprestado */}
+          <View style={[styles.kpiCard, styles.kpiCardPrimary]}>
+            <Text style={styles.kpiCardLabelLight}>TOTAL EMPRESTADO</Text>
+            <Text style={styles.kpiCardValueLight}>
+              R$ {totalEmprestado.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </Text>
+            <Text style={styles.kpiCardSubLight}>Carteira ativa no banco</Text>
+          </View>
+
+          {/* Card Recebimentos de Hoje */}
+          <View style={styles.kpiCard}>
+            <Text style={styles.kpiCardLabel}>RECEBIMENTOS DE HOJE</Text>
+            <Text style={styles.kpiCardValueSuccess}>
+              R$ {recebimentosHoje.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </Text>
+            <Text style={styles.kpiCardSub}>
+              {qtdVencemHoje} {qtdVencemHoje === 1 ? "parcela a vencer hoje" : "parcelas a vencer hoje"}
+            </Text>
+          </View>
+
+          {/* Card Inadimplência */}
+          <View style={styles.kpiCard}>
+            <Text style={styles.kpiCardLabel}>INADIMPLÊNCIA</Text>
+            <Text style={styles.kpiCardValueDanger}>
+              {qtdAtrasadas} {qtdAtrasadas === 1 ? "título" : "títulos"}
+            </Text>
+            <Text style={styles.kpiCardSubDanger}>
+              🔴 {qtdAtrasadas} {qtdAtrasadas === 1 ? "parcela em atraso" : "parcelas em atraso"}
+            </Text>
+          </View>
+        </View>
+
+        {/* PROJEÇÃO DE VENCIMENTOS DA SEMANA */}
+        <View style={styles.cardBox}>
+          <Text style={styles.cardBoxTitle}>Vencimentos da Semana</Text>
+          <Text style={styles.cardBoxSub}>Previsão de entradas nos próximos 7 dias</Text>
+
+          <View style={styles.vencimentoRowGroup}>
+            <View style={styles.vencimentoStatBox}>
+              <Text style={styles.vencimentoStatLabel}>Total Previsto</Text>
+              <Text style={styles.vencimentoStatValor}>
+                R$ {totalVencimentoSemana.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </Text>
+            </View>
+            <View style={styles.vencimentoStatBox}>
+              <Text style={styles.vencimentoStatLabel}>Parcelas</Text>
+              <Text style={styles.vencimentoStatValor}>
+                {qtdVencimentoSemana} {qtdVencimentoSemana === 1 ? "Título" : "Títulos"}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* GRID DE AÇÕES RÁPIDAS */}
+        <Text style={[styles.sectionTitle, { marginTop: 8 }]}>Ações Rápidas</Text>
+        <View style={styles.acoesGrid}>
+          <TouchableOpacity
+            style={styles.btnAcaoRapida}
+            activeOpacity={0.7}
+            onPress={() => navegarPara("EmprestimosStack")}
+          >
+            <Text style={styles.btnAcaoIcone}>⚡</Text>
+            <Text style={styles.btnAcaoTexto}>Simular Empréstimo</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.btnAcaoRapida}
+            activeOpacity={0.7}
+            onPress={() => navegarPara("ClientesStack")}
+          >
+            <Text style={styles.btnAcaoIcone}>🔍</Text>
+            <Text style={styles.btnAcaoTexto}>Consultar CPF / Trava</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.btnAcaoRapida}
+            activeOpacity={0.7}
+            onPress={() => navegarPara("Cobranca")}
+          >
+            <Text style={styles.btnAcaoIcone}>💵</Text>
+            <Text style={styles.btnAcaoTexto}>Baixar Parcelas</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.btnAcaoRapida}
+            activeOpacity={0.7}
+            onPress={() => navegarPara("ClientesStack")}
+          >
+            <Text style={styles.btnAcaoIcone}>👤</Text>
+            <Text style={styles.btnAcaoTexto}>Novo Cliente</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
     </SafeAreaView>
-  );
-}
-
-/* ==============================================================================
-   1. VISÃO ADMIN (EMPRESA X — MATRIZ)
-   ============================================================================== */
-function DashboardAdminView() {
-  return (
-    <View style={styles.viewContainer}>
-      <Text style={styles.sectionHeaderTitle}>Painel Consolidado do Grupo</Text>
-
-      {/* Grid de KPIs Principais */}
-      <View style={styles.kpiGrid}>
-        <View style={[styles.kpiCard, styles.kpiCardPrimary]}>
-          <Text style={styles.kpiCardLabelLight}>TOTAL EMPRESTADO (GERAL)</Text>
-          <Text style={styles.kpiCardValueLight}>R$ 485.000,00</Text>
-          <Text style={styles.kpiCardSubLight}>+12.4% este mês</Text>
-        </View>
-
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiCardLabel}>RECEBIDO NO MÊS</Text>
-          <Text style={styles.kpiCardValueSuccess}>R$ 62.400,00</Text>
-          <Text style={styles.kpiCardSub}>Meta: R$ 75.000,00 (83%)</Text>
-        </View>
-
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiCardLabel}>TAXA INADIMPLÊNCIA</Text>
-          <Text style={styles.kpiCardValueDanger}>4.2%</Text>
-          <Text style={styles.kpiCardSubDanger}>🔴 18 parcelas em atraso</Text>
-        </View>
-      </View>
-
-      {/* Projeção de Recebimentos Futuros */}
-      <View style={styles.cardBox}>
-        <Text style={styles.cardBoxTitle}>Projeção de Recebimentos Futuros</Text>
-        <Text style={styles.cardBoxSub}>Estimativa de entradas nos próximos 90 dias</Text>
-
-        <View style={styles.projecaoRow}>
-          <View style={styles.projecaoItem}>
-            <Text style={styles.projecaoDias}>30 Dias</Text>
-            <Text style={styles.projecaoValor}>R$ 48.500</Text>
-            <View style={[styles.projecaoBar, { width: "100%", backgroundColor: "#2563EB" }]} />
-          </View>
-
-          <View style={styles.projecaoItem}>
-            <Text style={styles.projecaoDias}>60 Dias</Text>
-            <Text style={styles.projecaoValor}>R$ 42.100</Text>
-            <View style={[styles.projecaoBar, { width: "85%", backgroundColor: "#3B82F6" }]} />
-          </View>
-
-          <View style={styles.projecaoItem}>
-            <Text style={styles.projecaoDias}>90 Dias</Text>
-            <Text style={styles.projecaoValor}>R$ 38.900</Text>
-            <View style={[styles.projecaoBar, { width: "75%", backgroundColor: "#60A5FA" }]} />
-          </View>
-        </View>
-      </View>
-
-      {/* Comparativo de Desempenho por Filial */}
-      <View style={styles.cardBox}>
-        <Text style={styles.cardBoxTitle}>Comparativo por Filial / Unidade</Text>
-        <Text style={styles.cardBoxSub}>Desempenho da carteira ativa por vendedor</Text>
-
-        {/* Filial Y */}
-        <View style={styles.filialRowItem}>
-          <View style={styles.filialInfo}>
-            <Text style={styles.filialNome}>Filial Y — Vendedor Carlos</Text>
-            <Text style={styles.filialMeta}>Emprestado: R$ 180.000 • 42 Contratos</Text>
-          </View>
-          <View style={styles.filialStat}>
-            <Text style={styles.filialStatValor}>R$ 24.500/mês</Text>
-            <Text style={styles.badgeStatusOk}>2.1% inad. 🟢</Text>
-          </View>
-        </View>
-
-        {/* Filial Z */}
-        <View style={styles.filialRowItem}>
-          <View style={styles.filialInfo}>
-            <Text style={styles.filialNome}>Filial Z — Vendedor Marcos</Text>
-            <Text style={styles.filialMeta}>Emprestado: R$ 145.000 • 31 Contratos</Text>
-          </View>
-          <View style={styles.filialStat}>
-            <Text style={styles.filialStatValor}>R$ 19.200/mês</Text>
-            <Text style={styles.badgeStatusWarn}>4.8% inad. 🟡</Text>
-          </View>
-        </View>
-
-        {/* Filial W */}
-        <View style={[styles.filialRowItem, { borderBottomWidth: 0 }]}>
-          <View style={styles.filialInfo}>
-            <Text style={styles.filialNome}>Filial W — Vendedora Ana</Text>
-            <Text style={styles.filialMeta}>Emprestado: R$ 160.000 • 35 Contratos</Text>
-          </View>
-          <View style={styles.filialStat}>
-            <Text style={styles.filialStatValor}>R$ 18.700/mês</Text>
-            <Text style={styles.badgeStatusDanger}>6.5% inad. 🔴</Text>
-          </View>
-        </View>
-      </View>
-    </View>
-  );
-}
-
-/* ==============================================================================
-   2. VISÃO VENDEDOR / OPERADOR (FILIAL Y)
-   ============================================================================== */
-function DashboardOperadorView() {
-  return (
-    <View style={styles.viewContainer}>
-      <Text style={styles.sectionHeaderTitle}>Resumo da Minha Carteira</Text>
-
-      {/* Meta Individual */}
-      <View style={styles.metaCard}>
-        <View style={styles.metaHeader}>
-          <Text style={styles.metaTitle}>Sua Meta Mensal (Filial Y)</Text>
-          <Text style={styles.metaPorcentagem}>75% Concluído</Text>
-        </View>
-        <View style={styles.progressTrack}>
-          <View style={[styles.progressBarFill, { width: "75%" }]} />
-        </View>
-        <View style={styles.metaValuesRow}>
-          <Text style={styles.metaRealizado}>Realizado: R$ 45.000,00</Text>
-          <Text style={styles.metaTotal}>Meta: R$ 60.000,00</Text>
-        </View>
-      </View>
-
-      {/* Cards da Carteira do Operador */}
-      <View style={styles.kpiGrid}>
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiCardLabel}>EMPRÉSTIMOS ATIVOS</Text>
-          <Text style={styles.kpiCardValuePrimary}>28</Text>
-          <Text style={styles.kpiCardSub}>Clientes em dia</Text>
-        </View>
-
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiCardLabel}>VENCEM HOJE</Text>
-          <Text style={styles.kpiCardValueDanger}>3 Parcelas</Text>
-          <Text style={styles.kpiCardSubDanger}>🔴 R$ 1.450,00 pendentes</Text>
-        </View>
-
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiCardLabel}>VENCEM NA SEMANA</Text>
-          <Text style={styles.kpiCardValueWarning}>12 Parcelas</Text>
-          <Text style={styles.kpiCardSub}>R$ 5.800,00 previstos</Text>
-        </View>
-      </View>
-
-      {/* Ações Rápidas do Operador */}
-      <Text style={styles.cardBoxTitle}>Ações Rápidas</Text>
-      <View style={styles.acoesGrid}>
-        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
-          <Text style={styles.btnAcaoIcone}>⚡</Text>
-          <Text style={styles.btnAcaoTexto}>Simular Empréstimo</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
-          <Text style={styles.btnAcaoIcone}>🔍</Text>
-          <Text style={styles.btnAcaoTexto}>Consultar CPF / Trava</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
-          <Text style={styles.btnAcaoIcone}>💵</Text>
-          <Text style={styles.btnAcaoTexto}>Baixar Parcelas</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
-          <Text style={styles.btnAcaoIcone}>👤</Text>
-          <Text style={styles.btnAcaoTexto}>Novo Cliente</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
   );
 }
 
@@ -2048,51 +2057,16 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     paddingBottom: 32,
-  },
-  toggleContextoContainer: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  toggleContextoLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#64748B",
-    marginBottom: 8,
-  },
-  toggleButtonsGroup: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  toggleBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: "#F1F5F9",
-    alignItems: "center",
-  },
-  toggleBtnAtivo: {
-    backgroundColor: "#1E3A8A",
-  },
-  toggleBtnText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#475569",
-  },
-  toggleBtnTextAtivo: {
-    color: "#FFFFFF",
+    gap: 16,
   },
   headerUser: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 20,
+    marginBottom: 4,
   },
   greetingTitle: {
-    fontSize: 20,
+    fontSize: 22,
     fontWeight: "800",
     color: "#0F172A",
   },
@@ -2101,31 +2075,18 @@ const styles = StyleSheet.create({
     color: "#64748B",
     marginTop: 2,
   },
-  badgeRole: {
+  badgeSingleUser: {
+    backgroundColor: "#DBEAFE",
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 20,
   },
-  badgeAdmin: {
-    backgroundColor: "#DBEAFE",
-  },
-  badgeOperador: {
-    backgroundColor: "#E0E7FF",
-  },
-  badgeRoleText: {
-    fontSize: 11,
+  badgeSingleUserText: {
+    fontSize: 10,
     fontWeight: "800",
-  },
-  badgeAdminText: {
     color: "#1E40AF",
   },
-  badgeOperadorText: {
-    color: "#3730A3",
-  },
-  viewContainer: {
-    gap: 16,
-  },
-  sectionHeaderTitle: {
+  sectionTitle: {
     fontSize: 16,
     fontWeight: "700",
     color: "#1E293B",
@@ -2177,12 +2138,6 @@ const styles = StyleSheet.create({
     color: "#BFDBFE",
     marginTop: 4,
   },
-  kpiCardValuePrimary: {
-    fontSize: 24,
-    fontWeight: "800",
-    color: "#1E3A8A",
-    marginTop: 6,
-  },
   kpiCardValueSuccess: {
     fontSize: 22,
     fontWeight: "800",
@@ -2193,12 +2148,6 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: "800",
     color: "#DC2626",
-    marginTop: 6,
-  },
-  kpiCardValueWarning: {
-    fontSize: 24,
-    fontWeight: "800",
-    color: "#D97706",
     marginTop: 6,
   },
   kpiCardSub: {
@@ -2229,123 +2178,30 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#64748B",
     marginTop: 2,
-    marginBottom: 16,
+    marginBottom: 14,
   },
-  projecaoRow: {
+  vencimentoRowGroup: {
+    flexDirection: "row",
     gap: 12,
   },
-  projecaoItem: {
-    gap: 4,
-  },
-  projecaoDias: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#475569",
-  },
-  projecaoValor: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#1E293B",
-  },
-  projecaoBar: {
-    height: 8,
-    borderRadius: 4,
-    marginTop: 2,
-  },
-  filialRowItem: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F1F5F9",
-  },
-  filialInfo: {
+  vencimentoStatBox: {
     flex: 1,
-  },
-  filialNome: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#1E293B",
-  },
-  filialMeta: {
-    fontSize: 12,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  filialStat: {
-    alignItems: "flex-end",
-  },
-  filialStatValor: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#0F172A",
-  },
-  badgeStatusOk: {
-    fontSize: 11,
-    color: "#16A34A",
-    fontWeight: "700",
-    marginTop: 2,
-  },
-  badgeStatusWarn: {
-    fontSize: 11,
-    color: "#D97706",
-    fontWeight: "700",
-    marginTop: 2,
-  },
-  badgeStatusDanger: {
-    fontSize: 11,
-    color: "#DC2626",
-    fontWeight: "700",
-    marginTop: 2,
-  },
-  metaCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: "#F8FAFC",
+    borderRadius: 10,
+    padding: 12,
     borderWidth: 1,
     borderColor: "#E2E8F0",
   },
-  metaHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 10,
-  },
-  metaTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#1E293B",
-  },
-  metaPorcentagem: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: "#2563EB",
-  },
-  progressTrack: {
-    height: 10,
-    backgroundColor: "#E2E8F0",
-    borderRadius: 5,
-    overflow: "hidden",
-    marginBottom: 8,
-  },
-  progressBarFill: {
-    height: "100%",
-    backgroundColor: "#2563EB",
-    borderRadius: 5,
-  },
-  metaValuesRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-  metaRealizado: {
-    fontSize: 12,
-    color: "#16A34A",
-    fontWeight: "700",
-  },
-  metaTotal: {
-    fontSize: 12,
+  vencimentoStatLabel: {
+    fontSize: 11,
     color: "#64748B",
+    fontWeight: "600",
+  },
+  vencimentoStatValor: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: "#1E293B",
+    marginTop: 4,
   },
   acoesGrid: {
     flexDirection: "row",
@@ -2361,6 +2217,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E2E8F0",
     gap: 8,
+    elevation: 1,
   },
   btnAcaoIcone: {
     fontSize: 24,
@@ -2384,7 +2241,7 @@ export function EmprestimosScreen(props: any) {
 </file>
 
 <file path="src/screens/Emprestimos/ListaEmprestimosScreen.tsx">
-import React, { useState, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   View,
   Text,
@@ -2393,12 +2250,17 @@ import {
   FlatList,
   StyleSheet,
   SafeAreaView,
+  ActivityIndicator,
+  RefreshControl,
+  Alert,
 } from "react-native";
+import { supabase } from "@/services/supabase";
+import { useAuth } from "@/hooks/useAuth";
 import type { StatusEmprestimo } from "@/types/database";
 
 export type FiltroStatus = "TODOS" | StatusEmprestimo | "EM_ATRASO";
 
-export interface EmprestimoItemMock {
+export interface EmprestimoItem {
   id: string;
   codigoContrato: string;
   clienteNome: string;
@@ -2411,63 +2273,138 @@ export interface EmprestimoItemMock {
   proximoVencimento: string;
 }
 
-const CONTRATOS_MOCK: EmprestimoItemMock[] = [
-  {
-    id: "emp-101",
-    codigoContrato: "#EMP-2026-001",
-    clienteNome: "Maria Oliveira Santos",
-    clienteCpf: "987.654.321-11",
-    filialNome: "Filial Y",
-    valorPrincipal: 2000.0,
-    valorTotalComJuros: 2400.0,
-    parcelasPagamentoInfo: "3/6 pagas",
-    statusDisplay: "ATIVO",
-    proximoVencimento: "15/08/2026",
-  },
-  {
-    id: "emp-102",
-    codigoContrato: "#EMP-2026-002",
-    clienteNome: "Carlos Eduardo Costa",
-    clienteCpf: "456.789.012-22",
-    filialNome: "Filial W",
-    valorPrincipal: 1500.0,
-    valorTotalComJuros: 1800.0,
-    parcelasPagamentoInfo: "1/4 pagas",
-    statusDisplay: "EM_ATRASO",
-    proximoVencimento: "15/07/2026 (Atrasada)",
-  },
-  {
-    id: "emp-103",
-    codigoContrato: "#EMP-2026-003",
-    clienteNome: "João da Silva Sauro",
-    clienteCpf: "123.456.789-00",
-    filialNome: "Filial Y",
-    valorPrincipal: 5000.0,
-    valorTotalComJuros: 6000.0,
-    parcelasPagamentoInfo: "12/12 pagas",
-    statusDisplay: "QUITADO",
-    proximoVencimento: "Quitado",
-  },
-  {
-    id: "emp-104",
-    codigoContrato: "#EMP-2026-004",
-    clienteNome: "Ana Paula Ferreira",
-    clienteCpf: "333.222.111-99",
-    filialNome: "Filial Z",
-    valorPrincipal: 1000.0,
-    valorTotalComJuros: 1150.0,
-    parcelasPagamentoInfo: "0/4 pagas",
-    statusDisplay: "CANCELADO",
-    proximoVencimento: "Contrato Cancelado",
-  },
-];
+function mapearEmprestimoDoBanco(item: any): EmprestimoItem {
+  const clienteNome = item.clientes?.nome || "Cliente Não Identificado";
+  const clienteCpf = item.clientes?.cpf_cnpj || "-";
+  const parcelas: any[] = Array.isArray(item.parcelas) ? item.parcelas : [];
+
+  // Ordena as parcelas pelo número ou data
+  parcelas.sort((a, b) => (a.numero_parcela || 0) - (b.numero_parcela || 0));
+
+  const totalParcelas = parcelas.length;
+  const pagasCount = parcelas.filter(
+    (p) => p.status_pagamento === "PAGA" || p.status_pagamento === "PAGO"
+  ).length;
+
+  const parcelasPagamentoInfo = `${pagasCount}/${totalParcelas} pagas`;
+
+  const valorPrincipal = Number(item.valor_principal) || 0;
+  const valorTotalComJuros = parcelas.reduce(
+    (acc, p) => acc + (Number(p.valor_parcela) || 0),
+    0
+  ) || valorPrincipal;
+
+  const pendentes = parcelas.filter(
+    (p) => p.status_pagamento !== "PAGA" && p.status_pagamento !== "PAGO"
+  );
+
+  const hojeZero = new Date();
+  hojeZero.setHours(0, 0, 0, 0);
+
+  const temAtrasada = parcelas.some((p) => {
+    if (p.status_pagamento === "PAGA" || p.status_pagamento === "PAGO") return false;
+    if (p.status_pagamento === "ATRASADA") return true;
+    if (p.data_vencimento) {
+      const dataVenc = new Date(p.data_vencimento);
+      return dataVenc < hojeZero;
+    }
+    return false;
+  });
+
+  let statusDisplay: "ATIVO" | "EM_ATRASO" | "QUITADO" | "CANCELADO" = "ATIVO";
+  if (item.status === "CANCELADO") {
+    statusDisplay = "CANCELADO";
+  } else if (item.status === "QUITADO" || (totalParcelas > 0 && pagasCount === totalParcelas)) {
+    statusDisplay = "QUITADO";
+  } else if (temAtrasada) {
+    statusDisplay = "EM_ATRASO";
+  } else {
+    statusDisplay = "ATIVO";
+  }
+
+  let proximoVencimento = "-";
+  if (statusDisplay === "CANCELADO") {
+    proximoVencimento = "Contrato Cancelado";
+  } else if (statusDisplay === "QUITADO") {
+    proximoVencimento = "Quitado";
+  } else if (pendentes.length > 0) {
+    const prox = pendentes[0];
+    if (prox.data_vencimento) {
+      const partesData = prox.data_vencimento.split("T")[0].split("-");
+      if (partesData.length === 3) {
+        const [ano, mes, dia] = partesData;
+        proximoVencimento = `${dia}/${mes}/${ano}`;
+      } else {
+        proximoVencimento = prox.data_vencimento;
+      }
+
+      const dataVenc = new Date(prox.data_vencimento);
+      if (prox.status_pagamento === "ATRASADA" || dataVenc < hojeZero) {
+        proximoVencimento += " (Atrasada)";
+      }
+    }
+  }
+
+  const codigoContrato = `#EMP-${item.id.substring(0, 8).toUpperCase()}`;
+
+  return {
+    id: item.id,
+    codigoContrato,
+    clienteNome,
+    clienteCpf,
+    filialNome: "Geral",
+    valorPrincipal,
+    valorTotalComJuros,
+    parcelasPagamentoInfo,
+    statusDisplay,
+    proximoVencimento,
+  };
+}
 
 export function ListaEmprestimosScreen({ navigation }: any) {
+  const { session, perfil } = useAuth();
   const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>("TODOS");
   const [busca, setBusca] = useState("");
+  const [contratos, setContratos] = useState<EmprestimoItem[]>([]);
+  const [carregando, setCarregando] = useState(false);
+
+  async function carregarEmprestimos() {
+    setCarregando(true);
+    try {
+      let query = supabase
+        .from("emprestimos")
+        .select("*, clientes(nome, cpf_cnpj), parcelas(status_pagamento, data_vencimento, valor_parcela, numero_parcela)")
+        .order("data_criacao", { ascending: false });
+
+      // Regra de Isolamento: Se não for ADMIN, filtra pelos empréstimos criados pelo operador logado
+      if (perfil?.role !== "ADMIN") {
+        if (session?.user?.id) {
+          query = query.eq("usuario_id", session.user.id);
+        }
+      }
+
+      const { data, error } = await query;
+
+      if (error) {
+        Alert.alert("Erro ao carregar empréstimos", error.message);
+        console.error("Erro Supabase Emprestimos:", error);
+      } else if (data) {
+        const mapeados = data.map(mapearEmprestimoDoBanco);
+        setContratos(mapeados);
+      }
+    } catch (err: any) {
+      console.error("Erro ao buscar empréstimos:", err);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => {
+    carregarEmprestimos();
+  }, [session, perfil]);
 
   const contratosFiltrados = useMemo(() => {
-    return CONTRATOS_MOCK.filter((item: EmprestimoItemMock) => {
+    return contratos.filter((item: EmprestimoItem) => {
       // Filtro por Status
       if (filtroStatus !== "TODOS" && item.statusDisplay !== filtroStatus) {
         return false;
@@ -2482,7 +2419,7 @@ export function ListaEmprestimosScreen({ navigation }: any) {
       }
       return true;
     });
-  }, [filtroStatus, busca]);
+  }, [contratos, filtroStatus, busca]);
 
   function handleAbrirSimulador() {
     if (navigation && typeof navigation.navigate === "function") {
@@ -2564,104 +2501,116 @@ export function ListaEmprestimosScreen({ navigation }: any) {
         </View>
 
         {/* LISTA DE CONTRATOS */}
-        <FlatList
-          data={contratosFiltrados}
-          keyExtractor={(item: EmprestimoItemMock) => item.id}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          renderItem={({ item }: { item: EmprestimoItemMock }) => (
-            <View style={styles.cardContrato}>
-              <View style={styles.cardContratoHeader}>
-                <View>
-                  <Text style={styles.codigoContrato}>{item.codigoContrato}</Text>
-                  <Text style={styles.nomeCliente}>{item.clienteNome}</Text>
-                </View>
+        {carregando && contratos.length === 0 ? (
+          <ActivityIndicator size="large" color="#1E3A8A" style={{ marginTop: 20 }} />
+        ) : (
+          <FlatList
+            data={contratosFiltrados}
+            keyExtractor={(item: EmprestimoItem) => item.id}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl refreshing={carregando} onRefresh={carregarEmprestimos} />
+            }
+            ListEmptyComponent={
+              <View style={styles.emptyContainer}>
+                <Text style={styles.emptyText}>Nenhum contrato de empréstimo encontrado.</Text>
+              </View>
+            }
+            renderItem={({ item }: { item: EmprestimoItem }) => (
+              <View style={styles.cardContrato}>
+                <View style={styles.cardContratoHeader}>
+                  <View>
+                    <Text style={styles.codigoContrato}>{item.codigoContrato}</Text>
+                    <Text style={styles.nomeCliente}>{item.clienteNome}</Text>
+                  </View>
 
-                {/* Badge de Status */}
-                <View
-                  style={[
-                    styles.badgeStatus,
-                    item.statusDisplay === "ATIVO" && styles.badgeAtivo,
-                    item.statusDisplay === "EM_ATRASO" && styles.badgeAtraso,
-                    item.statusDisplay === "QUITADO" && styles.badgeQuitado,
-                    item.statusDisplay === "CANCELADO" && styles.badgeCancelado,
-                  ]}
-                >
-                  <Text
+                  {/* Badge de Status */}
+                  <View
                     style={[
-                      styles.badgeText,
-                      item.statusDisplay === "ATIVO" && styles.textAtivo,
-                      item.statusDisplay === "EM_ATRASO" && styles.textAtraso,
-                      item.statusDisplay === "QUITADO" && styles.textQuitado,
-                      item.statusDisplay === "CANCELADO" && styles.textCancelado,
+                      styles.badgeStatus,
+                      item.statusDisplay === "ATIVO" && styles.badgeAtivo,
+                      item.statusDisplay === "EM_ATRASO" && styles.badgeAtraso,
+                      item.statusDisplay === "QUITADO" && styles.badgeQuitado,
+                      item.statusDisplay === "CANCELADO" && styles.badgeCancelado,
                     ]}
                   >
-                    {item.statusDisplay === "ATIVO" && "ATIVO"}
-                    {item.statusDisplay === "EM_ATRASO" && "EM ATRASO"}
-                    {item.statusDisplay === "QUITADO" && "QUITADO"}
-                    {item.statusDisplay === "CANCELADO" && "CANCELADO"}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.divisorCard} />
-
-              <View style={styles.cardContratoBody}>
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Unidade / Filial:</Text>
-                  <Text style={styles.infoValor}>{item.filialNome}</Text>
-                </View>
-
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Valor Concedido:</Text>
-                  <Text style={styles.infoValor}>R$ {item.valorPrincipal.toFixed(2)}</Text>
+                    <Text
+                      style={[
+                        styles.badgeText,
+                        item.statusDisplay === "ATIVO" && styles.textAtivo,
+                        item.statusDisplay === "EM_ATRASO" && styles.textAtraso,
+                        item.statusDisplay === "QUITADO" && styles.textQuitado,
+                        item.statusDisplay === "CANCELADO" && styles.textCancelado,
+                      ]}
+                    >
+                      {item.statusDisplay === "ATIVO" && "ATIVO"}
+                      {item.statusDisplay === "EM_ATRASO" && "EM ATRASO"}
+                      {item.statusDisplay === "QUITADO" && "QUITADO"}
+                      {item.statusDisplay === "CANCELADO" && "CANCELADO"}
+                    </Text>
+                  </View>
                 </View>
 
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Total com Juros:</Text>
-                  <Text style={styles.infoValorDestaque}>R$ {item.valorTotalComJuros.toFixed(2)}</Text>
+                <View style={styles.divisorCard} />
+
+                <View style={styles.cardContratoBody}>
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Unidade / Filial:</Text>
+                    <Text style={styles.infoValor}>{item.filialNome}</Text>
+                  </View>
+
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Valor Concedido:</Text>
+                    <Text style={styles.infoValor}>R$ {item.valorPrincipal.toFixed(2)}</Text>
+                  </View>
+
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Total com Juros:</Text>
+                    <Text style={styles.infoValorDestaque}>R$ {item.valorTotalComJuros.toFixed(2)}</Text>
+                  </View>
+
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Progresso das Parcelas:</Text>
+                    <Text style={styles.infoValorPagas}>{item.parcelasPagamentoInfo}</Text>
+                  </View>
+
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Próximo Vencimento:</Text>
+                    <Text
+                      style={[
+                        styles.infoValorVenc,
+                        item.statusDisplay === "EM_ATRASO" && styles.textAtraso,
+                      ]}
+                    >
+                      {item.proximoVencimento}
+                    </Text>
+                  </View>
                 </View>
 
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Progresso das Parcelas:</Text>
-                  <Text style={styles.infoValorPagas}>{item.parcelasPagamentoInfo}</Text>
-                </View>
-
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Próximo Vencimento:</Text>
-                  <Text
-                    style={[
-                      styles.infoValorVenc,
-                      item.statusDisplay === "EM_ATRASO" && styles.textAtraso,
-                    ]}
+                <View style={styles.cardContratoFooter}>
+                  <TouchableOpacity
+                    style={styles.btnAcaoSecundario}
+                    onPress={() => handleAbrirSimulador()}
                   >
-                    {item.proximoVencimento}
-                  </Text>
+                    <Text style={styles.btnAcaoSecundarioTexto}>Ver Cronograma</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.btnAcaoPrincipal}
+                    onPress={() => {
+                      if (navigation && typeof navigation.navigate === "function") {
+                        navigation.navigate("Cobranca");
+                      }
+                    }}
+                  >
+                    <Text style={styles.btnAcaoPrincipalTexto}>Ir para Cobrança</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
-
-              <View style={styles.cardContratoFooter}>
-                <TouchableOpacity
-                  style={styles.btnAcaoSecundario}
-                  onPress={() => handleAbrirSimulador()}
-                >
-                  <Text style={styles.btnAcaoSecundarioTexto}>Ver Cronograma</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.btnAcaoPrincipal}
-                  onPress={() => {
-                    if (navigation && typeof navigation.navigate === "function") {
-                      navigation.navigate("Cobranca");
-                    }
-                  }}
-                >
-                  <Text style={styles.btnAcaoPrincipalTexto}>Ir para Cobrança</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-        />
+            )}
+          />
+        )}
       </View>
     </SafeAreaView>
   );
@@ -2740,6 +2689,14 @@ const styles = StyleSheet.create({
   listContent: {
     gap: 12,
     paddingBottom: 24,
+  },
+  emptyContainer: {
+    padding: 24,
+    alignItems: "center",
+  },
+  emptyText: {
+    color: "#64748B",
+    fontSize: 14,
   },
   cardContrato: {
     backgroundColor: "#FFFFFF",
@@ -2878,24 +2835,115 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { supabase } from "@/services/supabase";
+import { useAuth } from "@/hooks/useAuth";
+import type { StatusClienteGrupo } from "@/types/database";
 
 type TipoJuros = "SIMPLES" | "COMPOSTO" | "PRICE";
 type Periodicidade = "SEMANAL" | "QUINZENAL" | "MENSAL";
 
+interface ClienteVinculado {
+  id: string;
+  nome: string;
+  cpf: string;
+  status: StatusClienteGrupo;
+  detalheStatus: string;
+}
+
 interface ParcelaCronograma {
   numero: number;
   dataVencimento: string;
+  dataVencimentoIso: string;
   valorParcela: number;
 }
 
 export function SimuladorScreen({ navigation }: any) {
-  // Inputs do Formulário
+  const { session } = useAuth();
+
+  // Estado do Vínculo de Cliente & Trava CPF
+  const [cpfBusca, setCpfBusca] = useState("");
+  const [buscandoCpf, setBuscandoCpf] = useState(false);
+  const [clienteVinculado, setClienteVinculado] = useState<ClienteVinculado | null>(null);
+
+  // Inputs do Formulário da Simulação
   const [valorPrincipalStr, setValorPrincipalStr] = useState("1000");
   const [taxaJurosStr, setTaxaJurosStr] = useState("10"); // 10%
   const [qtdParcelasStr, setQtdParcelasStr] = useState("4");
   const [tipoJuros, setTipoJuros] = useState<TipoJuros>("SIMPLES");
   const [periodicidade, setPeriodicidade] = useState<Periodicidade>("MENSAL");
   const [salvando, setSalvando] = useState(false);
+
+  // Função para Vincular Cliente por CPF chamando Supabase
+  async function handleBuscarEVincularCliente() {
+    if (!cpfBusca.trim()) {
+      Alert.alert("Atenção", "Digite um CPF/CNPJ para buscar e vincular.");
+      return;
+    }
+
+    setBuscandoCpf(true);
+    setClienteVinculado(null);
+
+    try {
+      const cpfLimpo = cpfBusca.replace(/\D/g, "");
+
+      // 1. RPC real para checar status (LIBERADO, ATENCAO, BLOQUEADO)
+      const { data: statusRpc, error: errorRpc } = await supabase.rpc("obter_status_detalhado_cliente", {
+        p_cpf_cnpj: cpfBusca,
+      });
+
+      if (errorRpc) {
+        Alert.alert("Erro na Busca", errorRpc.message);
+        return;
+      }
+
+      const statusReal = (statusRpc as StatusClienteGrupo) || "LIBERADO";
+
+      // 2. SELECT id, nome FROM clientes WHERE cpf_cnpj = busca (ou cpf_cnpj.eq.cpfLimpo)
+      const { data: clienteBanco, error: errorCliente } = await supabase
+        .from("clientes")
+        .select("id, nome, cpf_cnpj")
+        .or(`cpf_cnpj.eq.${cpfBusca},cpf_cnpj.eq.${cpfLimpo}`)
+        .maybeSingle();
+
+      if (errorCliente) {
+        Alert.alert("Erro ao Consultar Cliente", errorCliente.message);
+        return;
+      }
+
+      if (!clienteBanco) {
+        Alert.alert(
+          "Cliente Não Encontrado",
+          "Nenhum cliente cadastrado foi encontrado com este CPF/CNPJ. Cadastre o cliente primeiro."
+        );
+        return;
+      }
+
+      let detalhe = "";
+      if (statusReal === "LIBERADO") {
+        detalhe = "CPF sem registros de inadimplência. Liberado para concessão de crédito.";
+      } else if (statusReal === "ATENCAO") {
+        detalhe = "Possui contrato ativo em andamento no sistema.";
+      } else if (statusReal === "BLOQUEADO") {
+        detalhe = "ALERTA: Parcela em atraso / inadimplente. Empréstimo bloqueado.";
+      }
+
+      setClienteVinculado({
+        id: clienteBanco.id,
+        nome: clienteBanco.nome,
+        cpf: clienteBanco.cpf_cnpj,
+        status: statusReal,
+        detalheStatus: detalhe,
+      });
+    } catch (err: any) {
+      Alert.alert("Erro", err.message || "Falha ao consultar CPF do cliente.");
+    } finally {
+      setBuscandoCpf(false);
+    }
+  }
+
+  function handleDesvincularCliente() {
+    setClienteVinculado(null);
+    setCpfBusca("");
+  }
 
   // Cálculo Automático da Parcela e Cronograma de Cobrança
   const resultadoSimulacao = useMemo(() => {
@@ -2925,7 +2973,6 @@ export function SimuladorScreen({ navigation }: any) {
       valorTotalComJuros = valorPrincipal * Math.pow(1 + i, qtdParcelas);
       valorParcela = valorTotalComJuros / qtdParcelas;
     } else {
-      // Amortização Fixa (Tabela Price)
       if (i > 0) {
         valorParcela = (valorPrincipal * (i * Math.pow(1 + i, qtdParcelas))) / (Math.pow(1 + i, qtdParcelas) - 1);
       } else {
@@ -2948,10 +2995,17 @@ export function SimuladorScreen({ navigation }: any) {
         dataVenc.setMonth(hoje.getMonth() + index);
       }
 
+      const ano = dataVenc.getFullYear();
+      const mes = String(dataVenc.getMonth() + 1).padStart(2, "0");
+      const dia = String(dataVenc.getDate()).padStart(2, "0");
+      const dataVencimentoIso = `${ano}-${mes}-${dia}`;
+      const dataVencimentoStr = `${dia}/${mes}/${ano}`;
+
       cronograma.push({
         numero: index,
-        dataVencimento: dataVenc.toLocaleDateString("pt-BR"),
-        valorParcela: valorParcela,
+        dataVencimento: dataVencimentoStr,
+        dataVencimentoIso,
+        valorParcela,
       });
     }
 
@@ -2963,31 +3017,83 @@ export function SimuladorScreen({ navigation }: any) {
     };
   }, [valorPrincipalStr, taxaJurosStr, qtdParcelasStr, tipoJuros, periodicidade]);
 
+  // Validação estrita para concessão do empréstimo:
+  const podeConceder =
+    clienteVinculado !== null &&
+    clienteVinculado.status !== "BLOQUEADO" &&
+    resultadoSimulacao.valorTotalComJuros > 0;
+
   async function handleEfetivarEmprestimo() {
-    if (resultadoSimulacao.valorTotalComJuros <= 0) {
-      Alert.alert("Erro", "Forneça valores válidos para efetivar o empréstimo.");
+    if (!podeConceder) {
+      if (!clienteVinculado) {
+        Alert.alert("Vínculo Obrigatório", "Busque e vincule um cliente cadastrado antes de conceder o empréstimo.");
+      } else if (clienteVinculado.status === "BLOQUEADO") {
+        Alert.alert("Empréstimo Bloqueado", "Este cliente está com a trava de inadimplência ativa.");
+      }
       return;
     }
 
     setSalvando(true);
     try {
-      // TODO: Integrar Supabase (Inserção na tabela emprestimos e parcelas)
+      const valorPrincipal = parseFloat(valorPrincipalStr.replace(",", ".")) || 0;
+      const taxaJuros = parseFloat(taxaJurosStr.replace(",", ".")) || 0;
+
+      // a) INSERT na tabela emprestimos incluindo usuario_id
+      const { data: novoEmprestimo, error: errEmprestimo } = await (supabase.from("emprestimos") as any)
+        .insert({
+          cliente_id: clienteVinculado.id,
+          usuario_id: session?.user?.id,
+          valor_principal: valorPrincipal,
+          taxa_juros_mensal: taxaJuros,
+          status: "ATIVO",
+        })
+        .select("id")
+        .single();
+
+      if (errEmprestimo) {
+        Alert.alert("Erro ao Conceder Empréstimo", errEmprestimo.message);
+        return;
+      }
+
+      const emprestimoId = novoEmprestimo.id;
+
+      // b) Laço for para inserção em cascata na tabela parcelas
+      for (const p of resultadoSimulacao.cronograma) {
+        const { error: errParcela } = await (supabase.from("parcelas") as any).insert({
+          emprestimo_id: emprestimoId,
+          numero_parcela: p.numero,
+          data_vencimento: p.dataVencimentoIso,
+          valor_parcela: p.valorParcela,
+          status_pagamento: "PENDENTE",
+        });
+
+        if (errParcela) {
+          console.error(`Erro ao inserir parcela ${p.numero}:`, errParcela);
+          throw new Error(`Erro ao gerar parcela ${p.numero}: ${errParcela.message}`);
+        }
+      }
+
+      // Alerta de Sucesso e Redirecionamento para o Dashboard
       Alert.alert(
-        "Empréstimo Concedido!",
-        `Contrato de R$ ${resultadoSimulacao.valorTotalComJuros.toFixed(
+        "Sucesso!",
+        `Empréstimo concedido com sucesso para ${clienteVinculado.nome}!\nContrato de R$ ${resultadoSimulacao.valorTotalComJuros.toFixed(
           2
-        )} em ${qtdParcelasStr}x de R$ ${resultadoSimulacao.valorParcela.toFixed(
-          2
-        )} gerado com sucesso!`,
+        )} gerado com ${resultadoSimulacao.cronograma.length} parcelas.`,
         [
           {
             text: "OK",
-            onPress: () => navigation?.goBack?.(),
+            onPress: () => {
+              if (navigation && typeof navigation.navigate === "function") {
+                navigation.navigate("Dashboard");
+              } else if (navigation && typeof navigation.goBack === "function") {
+                navigation.goBack();
+              }
+            },
           },
         ]
       );
     } catch (err: any) {
-      Alert.alert("Erro", "Falha ao gravar contrato no banco.");
+      Alert.alert("Erro ao Gravar Contrato", err.message || "Falha ao gravar contrato no banco.");
     } finally {
       setSalvando(false);
     }
@@ -2995,15 +3101,16 @@ export function SimuladorScreen({ navigation }: any) {
 
   function handleExportarPDF() {
     Alert.alert(
-      "Exportação PDF",
-      "Gerando contrato formatado com cronograma e cláusulas da Empresa X em PDF..."
+      "Exportar PDF",
+      `Gerando proposta em PDF para ${clienteVinculado ? clienteVinculado.nome : "Cliente não informado"}...`
     );
   }
 
   function handleEnviarWhatsApp() {
+    const nomeCliente = clienteVinculado ? clienteVinculado.nome : "Cliente";
     Alert.alert(
-      "WhatsApp",
-      `Enviando resumo do empréstimo:\n\n*Empresa X — Proposta*\nValor: R$ ${valorPrincipalStr}\nParcelas: ${qtdParcelasStr}x de R$ ${resultadoSimulacao.valorParcela.toFixed(
+      "Enviar WhatsApp",
+      `Enviando resumo da proposta para ${nomeCliente}:\n\nValor: R$ ${valorPrincipalStr}\nParcelas: ${qtdParcelasStr}x de R$ ${resultadoSimulacao.valorParcela.toFixed(
         2
       )} (${periodicidade})`
     );
@@ -3016,16 +3123,98 @@ export function SimuladorScreen({ navigation }: any) {
         <View style={styles.header}>
           <Text style={styles.titulo}>Simulador de Empréstimo</Text>
           <Text style={styles.subtitulo}>
-            Calcule parcelas, taxas e gere o cronograma de cobrança
+            Vincule o cliente, calcule parcelas e emita a proposta
           </Text>
         </View>
 
-        {/* CARD DE PARÂMETROS */}
+        {/* MÓDULO: VINCULAR CLIENTE & TRAVA DE INADIMPLÊNCIA (SUPABASE REAL) */}
+        <View style={styles.cardVincularCliente}>
+          <Text style={styles.cardVincularTitle}>👤 Vincular Cliente (Trava CPF)</Text>
+
+          {!clienteVinculado ? (
+            <View style={styles.vincularInputRow}>
+              <TextInput
+                style={styles.inputCpfBusca}
+                placeholder="Digite o CPF do Cliente..."
+                placeholderTextColor="#94A3B8"
+                keyboardType="numeric"
+                value={cpfBusca}
+                onChangeText={setCpfBusca}
+              />
+              <TouchableOpacity
+                style={styles.btnBuscarCpf}
+                onPress={handleBuscarEVincularCliente}
+                disabled={buscandoCpf}
+                activeOpacity={0.8}
+              >
+                {buscandoCpf ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={styles.btnBuscarCpfTexto}>Vincular</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.clienteInfoCard}>
+              <View style={styles.clienteInfoTop}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.clienteNomeText}>{clienteVinculado.nome}</Text>
+                  <Text style={styles.clienteCpfText}>CPF: {clienteVinculado.cpf}</Text>
+                </View>
+
+                {/* VISUALIZAÇÃO DO STATUS DA TRAVA ANTI-INADIMPLÊNCIA */}
+                <View
+                  style={[
+                    styles.badgeStatusTrava,
+                    clienteVinculado.status === "LIBERADO" && styles.badgeStatusLiberado,
+                    clienteVinculado.status === "ATENCAO" && styles.badgeStatusAtenção,
+                    clienteVinculado.status === "BLOQUEADO" && styles.badgeStatusBloqueado,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.badgeStatusTravaText,
+                      clienteVinculado.status === "LIBERADO" && styles.textLiberado,
+                      clienteVinculado.status === "ATENCAO" && styles.textAtenção,
+                      clienteVinculado.status === "BLOQUEADO" && styles.textBloqueado,
+                    ]}
+                  >
+                    {clienteVinculado.status === "LIBERADO" && "🟢 Liberado"}
+                    {clienteVinculado.status === "ATENCAO" && "🟡 Atenção"}
+                    {clienteVinculado.status === "BLOQUEADO" && "🔴 Bloqueado"}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.clienteDetalheText}>{clienteVinculado.detalheStatus}</Text>
+
+              {clienteVinculado.status === "BLOQUEADO" && (
+                <View style={styles.alertaTravaAtiva}>
+                  <Text style={styles.alertaTravaAtivaTexto}>
+                    ⚠️ Trava Anti-Inadimplência Ativa: A concessão deste empréstimo está bloqueada.
+                  </Text>
+                </View>
+              )}
+
+              <TouchableOpacity style={styles.btnTrocarCliente} onPress={handleDesvincularCliente}>
+                <Text style={styles.btnTrocarClienteTexto}>Alterar Cliente Vinculado</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {!clienteVinculado && (
+            <Text style={styles.avisoVinculoPendente}>
+              ⚠️ Vincule um cliente cadastrado com CPF liberado para habilitar a emissão do empréstimo.
+            </Text>
+          )}
+        </View>
+
+        {/* PARÂMETROS DA SIMULAÇÃO */}
         <View style={styles.cardForm}>
-          <Text style={styles.cardFormTitle}>Parâmetros do Contrato</Text>
+          <Text style={styles.cardFormTitle}>Parâmetros do Empréstimo</Text>
 
           <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>Valor do Empréstimo (R$)</Text>
+            <Text style={styles.inputLabel}>Valor Solicitado (R$)</Text>
             <TextInput
               style={styles.inputDestaque}
               placeholder="1.000,00"
@@ -3180,16 +3369,28 @@ export function SimuladorScreen({ navigation }: any) {
             </TouchableOpacity>
           </View>
 
+          {/* BOTÃO FINAL DE CONCEDER EMPRÉSTIMO COM ESTADO DISABLED QUANDO INCOMPÁTIVEL */}
           <TouchableOpacity
-            style={styles.btnEfetivar}
+            style={[styles.btnEfetivar, !podeConceder && styles.btnEfetivarDisabled]}
             onPress={handleEfetivarEmprestimo}
-            disabled={salvando}
+            disabled={!podeConceder || salvando}
             activeOpacity={0.8}
           >
             {salvando ? (
               <ActivityIndicator color="#FFFFFF" />
             ) : (
-              <Text style={styles.btnEfetivarTexto}>CONCEDER EMPRÉSTIMO</Text>
+              <Text
+                style={[
+                  styles.btnEfetivarTexto,
+                  !podeConceder && styles.btnEfetivarTextoDisabled,
+                ]}
+              >
+                {!clienteVinculado
+                  ? "VINCULE UM CLIENTE PARA CONCEDER"
+                  : clienteVinculado.status === "BLOQUEADO"
+                  ? "EMPRÉSTIMO BLOQUEADO (CLIENTE EM ATRASO)"
+                  : "CONCEDER EMPRÉSTIMO"}
+              </Text>
             )}
           </TouchableOpacity>
         </View>
@@ -3219,6 +3420,127 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: "#64748B",
     marginTop: 2,
+  },
+  cardVincularCliente: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: "#3B82F6",
+    marginBottom: 16,
+    elevation: 2,
+  },
+  cardVincularTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1E293B",
+    marginBottom: 12,
+  },
+  vincularInputRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  inputCpfBusca: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: "#0F172A",
+  },
+  btnBuscarCpf: {
+    backgroundColor: "#2563EB",
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  btnBuscarCpfTexto: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  avisoVinculoPendente: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 10,
+  },
+  clienteInfoCard: {
+    backgroundColor: "#F8FAFC",
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  clienteInfoTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 6,
+  },
+  clienteNomeText: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  clienteCpfText: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  badgeStatusTrava: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  badgeStatusLiberado: {
+    backgroundColor: "#DCFCE7",
+    borderColor: "#86EFAC",
+  },
+  badgeStatusAtenção: {
+    backgroundColor: "#FEF3C7",
+    borderColor: "#FDE047",
+  },
+  badgeStatusBloqueado: {
+    backgroundColor: "#FEE2E2",
+    borderColor: "#FCA5A5",
+  },
+  badgeStatusTravaText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  textLiberado: { color: "#15803D" },
+  textAtenção: { color: "#B45309" },
+  textBloqueado: { color: "#B91C1C" },
+  clienteDetalheText: {
+    fontSize: 12,
+    color: "#334155",
+    marginTop: 4,
+  },
+  alertaTravaAtiva: {
+    backgroundColor: "#FEE2E2",
+    borderRadius: 8,
+    padding: 8,
+    marginTop: 8,
+  },
+  alertaTravaAtivaTexto: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#991B1B",
+  },
+  btnTrocarCliente: {
+    marginTop: 10,
+    alignSelf: "flex-start",
+  },
+  btnTrocarClienteTexto: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#2563EB",
+    textDecorationLine: "underline",
   },
   cardForm: {
     backgroundColor: "#FFFFFF",
@@ -3432,17 +3754,24 @@ const styles = StyleSheet.create({
     alignItems: "center",
     elevation: 3,
   },
+  btnEfetivarDisabled: {
+    backgroundColor: "#94A3B8",
+    elevation: 0,
+  },
   btnEfetivarTexto: {
     color: "#FFFFFF",
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "800",
-    letterSpacing: 0.8,
+    letterSpacing: 0.5,
+  },
+  btnEfetivarTextoDisabled: {
+    color: "#F1F5F9",
   },
 });
 </file>
 
 <file path="src/screens/Parcelas/BaixaParcelasScreen.tsx">
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   View,
   Text,
@@ -3455,12 +3784,14 @@ import {
   Alert,
   ScrollView,
   ActivityIndicator,
+  RefreshControl,
 } from "react-native";
 import { supabase } from "@/services/supabase";
+import { useAuth } from "@/hooks/useAuth";
 
 export type StatusParcelaVisual = "PAGA" | "PENDENTE" | "ATRASADA";
 
-export interface ParcelaMock {
+export interface ParcelaItem {
   id: string;
   contratoCodigo: string;
   clienteNome: string;
@@ -3468,56 +3799,22 @@ export interface ParcelaMock {
   numeroParcela: number;
   totalParcelas: number;
   dataVencimento: string;
+  dataVencimentoRaw: string;
   valorOriginal: number;
   diasAtraso: number;
   status: StatusParcelaVisual;
 }
 
-const PARCELAS_MOCK: ParcelaMock[] = [
-  {
-    id: "parc-1",
-    contratoCodigo: "#EMP-2026-002",
-    clienteNome: "Carlos Eduardo Costa",
-    clienteCpf: "456.789.012-22",
-    numeroParcela: 2,
-    totalParcelas: 4,
-    dataVencimento: "15/07/2026",
-    valorOriginal: 450.0,
-    diasAtraso: 14,
-    status: "ATRASADA",
-  },
-  {
-    id: "parc-2",
-    contratoCodigo: "#EMP-2026-001",
-    clienteNome: "Maria Oliveira Santos",
-    clienteCpf: "987.654.321-11",
-    numeroParcela: 4,
-    totalParcelas: 6,
-    dataVencimento: "29/07/2026",
-    valorOriginal: 400.0,
-    diasAtraso: 0,
-    status: "PENDENTE",
-  },
-  {
-    id: "parc-3",
-    contratoCodigo: "#EMP-2026-003",
-    clienteNome: "João da Silva Sauro",
-    clienteCpf: "123.456.789-00",
-    numeroParcela: 12,
-    totalParcelas: 12,
-    dataVencimento: "20/07/2026",
-    valorOriginal: 500.0,
-    diasAtraso: 0,
-    status: "PAGA",
-  },
-];
-
 export function BaixaParcelasScreen() {
+  const { session, perfil } = useAuth();
   const [filtroTab, setFiltroTab] = useState<"ATRASADAS" | "HOJE" | "TODAS">("ATRASADAS");
+
+  const [listaParcelas, setListaParcelas] = useState<ParcelaItem[]>([]);
+  const [carregando, setCarregando] = useState(false);
 
   // Modal de Baixa de Pagamento
   const [modalBaixaVisible, setModalBaixaVisible] = useState(false);
-  const [parcelaSelecionada, setParcelaSelecionada] = useState<ParcelaMock | null>(null);
+  const [parcelaSelecionada, setParcelaSelecionada] = useState<ParcelaItem | null>(null);
 
   // Formulário de Baixa
   const [tipoBaixa, setTipoBaixa] = useState<"TOTAL" | "PARCIAL" | "RENEGOCIACAO">("TOTAL");
@@ -3531,7 +3828,144 @@ export function BaixaParcelasScreen() {
   const [modalReciboVisible, setModalReciboVisible] = useState(false);
   const [dadosRecibo, setDadosRecibo] = useState<any>(null);
 
-  function abrirModalBaixa(parcela: ParcelaMock) {
+  async function carregarParcelas() {
+    setCarregando(true);
+    try {
+      let query = supabase
+        .from("parcelas")
+        .select("*, emprestimos!inner(id, usuario_id, clientes(nome, cpf_cnpj))")
+        .order("data_vencimento", { ascending: true });
+
+      // Regra de Isolamento: Se não for ADMIN, filtra pelas parcelas dos empréstimos do operador logado
+      if (perfil?.role !== "ADMIN") {
+        if (session?.user?.id) {
+          query = query.eq("emprestimos.usuario_id", session.user.id);
+        }
+      }
+
+      const { data, error } = await query;
+
+      if (error) {
+        Alert.alert("Erro ao carregar parcelas", error.message);
+        console.error("Erro Supabase Parcelas:", error);
+      } else if (data) {
+        const hojeIso = new Date().toISOString().split("T")[0];
+
+        const mapeadas: ParcelaItem[] = data.map((item: any) => {
+          let diasAtraso = 0;
+          const statusPag = item.status_pagamento || "PENDENTE";
+          const dataVencIso = item.data_vencimento ? item.data_vencimento.split("T")[0] : "";
+
+          if (statusPag !== "PAGA" && statusPag !== "PAGO" && dataVencIso) {
+            if (dataVencIso < hojeIso) {
+              const vencDate = new Date(dataVencIso + "T00:00:00");
+              const hojeDate = new Date(hojeIso + "T00:00:00");
+              const diffMs = hojeDate.getTime() - vencDate.getTime();
+              if (diffMs > 0) {
+                diasAtraso = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+              }
+            }
+          }
+
+          let statusVisual: StatusParcelaVisual = "PENDENTE";
+          if (statusPag === "PAGA" || statusPag === "PAGO") {
+            statusVisual = "PAGA";
+            diasAtraso = 0;
+          } else if (diasAtraso > 0 || statusPag === "ATRASADA") {
+            statusVisual = "ATRASADA";
+          } else {
+            statusVisual = "PENDENTE";
+          }
+
+          let dataVencFormatada = dataVencIso;
+          if (dataVencIso) {
+            const parts = dataVencIso.split("-");
+            if (parts.length === 3) {
+              dataVencFormatada = `${parts[2]}/${parts[1]}/${parts[0]}`;
+            }
+          }
+
+          const contratoId = item.emprestimos?.id || "";
+          const contratoCodigo = contratoId
+            ? `#EMP-${contratoId.substring(0, 8).toUpperCase()}`
+            : "#EMP-000";
+
+          return {
+            id: item.id,
+            contratoCodigo,
+            clienteNome: item.emprestimos?.clientes?.nome || "Cliente Não Identificado",
+            clienteCpf: item.emprestimos?.clientes?.cpf_cnpj || "-",
+            numeroParcela: item.numero_parcela || 1,
+            totalParcelas: item.numero_parcela || 1,
+            dataVencimento: dataVencFormatada,
+            dataVencimentoRaw: dataVencIso,
+            valorOriginal: Number(item.valor_parcela) || 0,
+            diasAtraso,
+            status: statusVisual,
+          };
+        });
+
+        setListaParcelas(mapeadas);
+      }
+    } catch (err: any) {
+      console.error("Erro ao buscar parcelas:", err);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => {
+    carregarParcelas();
+  }, [session, perfil]);
+
+  const hojeIso = new Date().toISOString().split("T")[0];
+
+  const metricas = useMemo(() => {
+    let valorAtrasado = 0;
+    let countAtrasado = 0;
+
+    let valorHoje = 0;
+    let countHoje = 0;
+
+    let valorPagas = 0;
+    let countPagas = 0;
+
+    listaParcelas.forEach((p) => {
+      if (p.status === "ATRASADA") {
+        valorAtrasado += p.valorOriginal;
+        countAtrasado += 1;
+      } else if (p.status !== "PAGA" && p.dataVencimentoRaw === hojeIso) {
+        valorHoje += p.valorOriginal;
+        countHoje += 1;
+      } else if (p.status === "PAGA") {
+        valorPagas += p.valorOriginal;
+        countPagas += 1;
+      }
+    });
+
+    return {
+      valorAtrasado,
+      countAtrasado,
+      valorHoje,
+      countHoje,
+      valorPagas,
+      countPagas,
+    };
+  }, [listaParcelas, hojeIso]);
+
+  const parcelasFiltradas = useMemo(() => {
+    return listaParcelas.filter((item) => {
+      if (filtroTab === "ATRASADAS") {
+        return item.status === "ATRASADA";
+      }
+      if (filtroTab === "HOJE") {
+        return item.status !== "PAGA" && item.dataVencimentoRaw === hojeIso;
+      }
+      return true; // "TODAS"
+    });
+  }, [listaParcelas, filtroTab, hojeIso]);
+
+  function abrirModalBaixa(parcela: ParcelaItem) {
     setParcelaSelecionada(parcela);
 
     // Calcular valor sugerido com juros/multa se houver atraso
@@ -3556,9 +3990,6 @@ export function BaixaParcelasScreen() {
     setSalvando(true);
 
     try {
-      // REGRA DO PROJETO: Não criar tabela de pagamentos.
-      // Atualizamos diretamente o registro da tabela 'parcelas'.
-      // TODO: Integrar Supabase UPDATE parcelas SET status_pagamento = 'PAGA'
       const { error } = await supabase
         .from("parcelas")
         .update({
@@ -3566,12 +3997,17 @@ export function BaixaParcelasScreen() {
         })
         .eq("id", parcelaSelecionada.id);
 
+      if (error) {
+        Alert.alert("Erro", error.message || "Não foi possível registrar a baixa da parcela.");
+        return;
+      }
+
       const recibo = {
         codigoRecibo: `REC-2026-${Math.floor(1000 + Math.random() * 9000)}`,
         cliente: parcelaSelecionada.clienteNome,
         cpf: parcelaSelecionada.clienteCpf,
         contrato: parcelaSelecionada.contratoCodigo,
-        parcelaNum: `${parcelaSelecionada.numeroParcela}/${parcelaSelecionada.totalParcelas}`,
+        parcelaNum: `Parcela ${parcelaSelecionada.numeroParcela}`,
         valorRecebido: parseFloat(valorPagoInput.replace(",", ".")),
         formaPagamento: formaPagamento,
         dataHora: new Date().toLocaleString("pt-BR"),
@@ -3580,6 +4016,9 @@ export function BaixaParcelasScreen() {
       setDadosRecibo(recibo);
       setModalBaixaVisible(false);
       setModalReciboVisible(true);
+
+      // Recarrega a lista do banco após a baixa
+      await carregarParcelas();
     } catch (err: any) {
       Alert.alert("Erro", "Não foi possível registrar a baixa da parcela.");
     } finally {
@@ -3602,20 +4041,26 @@ export function BaixaParcelasScreen() {
         <View style={styles.metricsRow}>
           <View style={[styles.metricCard, styles.metricCardDanger]}>
             <Text style={styles.metricLabelDanger}>EM ATRASO</Text>
-            <Text style={styles.metricValueDanger}>R$ 1.850,00</Text>
-            <Text style={styles.metricSubDanger}>🔴 6 parcelas</Text>
+            <Text style={styles.metricValueDanger}>
+              R$ {metricas.valorAtrasado.toFixed(2)}
+            </Text>
+            <Text style={styles.metricSubDanger}>🔴 {metricas.countAtrasado} parcelas</Text>
           </View>
 
           <View style={styles.metricCard}>
             <Text style={styles.metricLabel}>VENCEM HOJE</Text>
-            <Text style={styles.metricValueWarning}>R$ 400,00</Text>
-            <Text style={styles.metricSub}>🟡 1 parcela</Text>
+            <Text style={styles.metricValueWarning}>
+              R$ {metricas.valorHoje.toFixed(2)}
+            </Text>
+            <Text style={styles.metricSub}>🟡 {metricas.countHoje} parcelas</Text>
           </View>
 
           <View style={styles.metricCard}>
             <Text style={styles.metricLabel}>PAGAS NO MÊS</Text>
-            <Text style={styles.metricValueSuccess}>R$ 12.400,00</Text>
-            <Text style={styles.metricSubSuccess}>🟢 31 parcelas</Text>
+            <Text style={styles.metricValueSuccess}>
+              R$ {metricas.valorPagas.toFixed(2)}
+            </Text>
+            <Text style={styles.metricSubSuccess}>🟢 {metricas.countPagas} parcelas</Text>
           </View>
         </View>
 
@@ -3628,7 +4073,7 @@ export function BaixaParcelasScreen() {
             <Text
               style={[styles.filterTabText, filtroTab === "ATRASADAS" && styles.filterTabTextAtivo]}
             >
-              Em Atraso (6)
+              Em Atraso ({metricas.countAtrasado})
             </Text>
           </TouchableOpacity>
 
@@ -3637,7 +4082,7 @@ export function BaixaParcelasScreen() {
             onPress={() => setFiltroTab("HOJE")}
           >
             <Text style={[styles.filterTabText, filtroTab === "HOJE" && styles.filterTabTextAtivo]}>
-              Hoje / Semana
+              Hoje ({metricas.countHoje})
             </Text>
           </TouchableOpacity>
 
@@ -3648,76 +4093,88 @@ export function BaixaParcelasScreen() {
             <Text
               style={[styles.filterTabText, filtroTab === "TODAS" && styles.filterTabTextAtivo]}
             >
-              Todas
+              Todas ({listaParcelas.length})
             </Text>
           </TouchableOpacity>
         </View>
 
         {/* LISTA DE PARCELAS */}
-        <FlatList
-          data={PARCELAS_MOCK}
-          keyExtractor={(item: ParcelaMock) => item.id}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }: { item: ParcelaMock }) => (
-            <View style={styles.cardParcela}>
-              <View style={styles.cardParcelaHeader}>
-                <View>
-                  <Text style={styles.clienteNome}>{item.clienteNome}</Text>
-                  <Text style={styles.contratoSub}>
-                    {item.contratoCodigo} • Parcela {item.numeroParcela}/{item.totalParcelas}
-                  </Text>
-                </View>
+        {carregando && listaParcelas.length === 0 ? (
+          <ActivityIndicator size="large" color="#1E3A8A" style={{ marginTop: 20 }} />
+        ) : (
+          <FlatList
+            data={parcelasFiltradas}
+            keyExtractor={(item: ParcelaItem) => item.id}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.listContent}
+            refreshControl={
+              <RefreshControl refreshing={carregando} onRefresh={carregarParcelas} />
+            }
+            ListEmptyComponent={
+              <View style={styles.emptyContainer}>
+                <Text style={styles.emptyText}>Nenhuma parcela encontrada nesta categoria.</Text>
+              </View>
+            }
+            renderItem={({ item }: { item: ParcelaItem }) => (
+              <View style={styles.cardParcela}>
+                <View style={styles.cardParcelaHeader}>
+                  <View>
+                    <Text style={styles.clienteNome}>{item.clienteNome}</Text>
+                    <Text style={styles.contratoSub}>
+                      {item.contratoCodigo} • Parcela {item.numeroParcela}
+                    </Text>
+                  </View>
 
-                <View
-                  style={[
-                    styles.statusBadge,
-                    item.status === "ATRASADA" && styles.badgeAtrasada,
-                    item.status === "PENDENTE" && styles.badgePendente,
-                    item.status === "PAGA" && styles.badgePaga,
-                  ]}
-                >
-                  <Text
+                  <View
                     style={[
-                      styles.statusBadgeText,
-                      item.status === "ATRASADA" && styles.textAtrasada,
-                      item.status === "PENDENTE" && styles.textPendente,
-                      item.status === "PAGA" && styles.textPaga,
+                      styles.statusBadge,
+                      item.status === "ATRASADA" && styles.badgeAtrasada,
+                      item.status === "PENDENTE" && styles.badgePendente,
+                      item.status === "PAGA" && styles.badgePaga,
                     ]}
                   >
-                    {item.status === "ATRASADA" && `🔴 ${item.diasAtraso} dias em atraso`}
-                    {item.status === "PENDENTE" && "🟡 Vence em breve"}
-                    {item.status === "PAGA" && "🟢 Quitada"}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.statusBadgeText,
+                        item.status === "ATRASADA" && styles.textAtrasada,
+                        item.status === "PENDENTE" && styles.textPendente,
+                        item.status === "PAGA" && styles.textPaga,
+                      ]}
+                    >
+                      {item.status === "ATRASADA" && `🔴 ${item.diasAtraso} dias em atraso`}
+                      {item.status === "PENDENTE" && "🟡 Vence em breve"}
+                      {item.status === "PAGA" && "🟢 Quitada"}
+                    </Text>
+                  </View>
                 </View>
+
+                <View style={styles.divisor} />
+
+                <View style={styles.rowValores}>
+                  <View>
+                    <Text style={styles.valLabel}>Vencimento:</Text>
+                    <Text style={styles.valData}>{item.dataVencimento}</Text>
+                  </View>
+
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={styles.valLabel}>Valor Original:</Text>
+                    <Text style={styles.valOriginal}>R$ {item.valorOriginal.toFixed(2)}</Text>
+                  </View>
+                </View>
+
+                {item.status !== "PAGA" && (
+                  <TouchableOpacity
+                    style={styles.btnDarBaixa}
+                    onPress={() => abrirModalBaixa(item)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.btnDarBaixaTexto}>REGISTRAR BAIXA / PAGAMENTO</Text>
+                  </TouchableOpacity>
+                )}
               </View>
-
-              <View style={styles.divisor} />
-
-              <View style={styles.rowValores}>
-                <View>
-                  <Text style={styles.valLabel}>Vencimento:</Text>
-                  <Text style={styles.valData}>{item.dataVencimento}</Text>
-                </View>
-
-                <View style={{ alignItems: "flex-end" }}>
-                  <Text style={styles.valLabel}>Valor Original:</Text>
-                  <Text style={styles.valOriginal}>R$ {item.valorOriginal.toFixed(2)}</Text>
-                </View>
-              </View>
-
-              {item.status !== "PAGA" && (
-                <TouchableOpacity
-                  style={styles.btnDarBaixa}
-                  onPress={() => abrirModalBaixa(item)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.btnDarBaixaTexto}>REGISTRAR BAIXA / PAGAMENTO</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
-        />
+            )}
+          />
+        )}
       </View>
 
       {/* MODAL DE REGISTRO DE PAGAMENTO */}
@@ -4049,6 +4506,14 @@ const styles = StyleSheet.create({
   listContent: {
     gap: 12,
     paddingBottom: 24,
+  },
+  emptyContainer: {
+    padding: 24,
+    alignItems: "center",
+  },
+  emptyText: {
+    color: "#64748B",
+    fontSize: 14,
   },
   cardParcela: {
     backgroundColor: "#FFFFFF",
@@ -4459,11 +4924,30 @@ export type StatusClienteGrupo = "LIBERADO" | "ATENCAO" | "BLOQUEADO";
 export interface Database {
   public: {
     Tables: {
-      filiais: { Row: Filial; Insert: Partial<Filial>; Update: Partial<Filial> };
-      perfis: { Row: Perfil; Insert: Partial<Perfil>; Update: Partial<Perfil> };
-      clientes: { Row: Cliente; Insert: Partial<Cliente>; Update: Partial<Cliente> };
-      emprestimos: { Row: Emprestimo; Insert: Partial<Emprestimo>; Update: Partial<Emprestimo> };
-      parcelas: { Row: Parcela; Insert: Partial<Parcela>; Update: Partial<Parcela> };
+      filiais: { Row: Filial; Insert: Partial<Filial>; Update: Partial<Filial>; Relationships: [] };
+      perfis: { Row: Perfil; Insert: Partial<Perfil>; Update: Partial<Perfil>; Relationships: [] };
+      clientes: { Row: Cliente; Insert: Partial<Cliente>; Update: Partial<Cliente>; Relationships: [] };
+      emprestimos: { Row: Emprestimo; Insert: Partial<Emprestimo>; Update: Partial<Emprestimo>; Relationships: [] };
+      parcelas: { Row: Parcela; Insert: Partial<Parcela>; Update: Partial<Parcela>; Relationships: [] };
+    };
+    Views: {
+      [_ in never]: never;
+    };
+    Functions: {
+      obter_status_detalhado_cliente: {
+        Args: { p_cpf_cnpj: string };
+        Returns: unknown;
+      };
+      verificar_status_cliente: {
+        Args: { p_cpf_cnpj: string };
+        Returns: string;
+      };
+    };
+    Enums: {
+      [_ in never]: never;
+    };
+    CompositeTypes: {
+      [_ in never]: never;
     };
   };
 }
@@ -4806,6 +5290,15 @@ module.exports = function (api) {
 };
 </file>
 
+<file path="metro.config.js">
+const { getDefaultConfig } = require("expo/metro-config");
+
+/** @type {import('expo/metro-config').MetroConfig} */
+const config = getDefaultConfig(__dirname);
+
+module.exports = config;
+</file>
+
 <file path="package.json">
 {
   "name": "emprestimo-app",
@@ -4818,35 +5311,34 @@ module.exports = function (api) {
     "web": "expo start --web"
   },
   "dependencies": {
-    "expo": "~51.0.0",
-    "expo-status-bar": "~1.12.1",
-    "react": "18.2.0",
-    "react-native": "0.74.5",
-
-    "@supabase/supabase-js": "^2.45.4",
-    "react-native-url-polyfill": "^2.0.0",
-
+    "@expo/metro-runtime": "~3.2.3",
+    "@hookform/resolvers": "^3.9.0",
+    "@opentelemetry/api": "^1.9.1",
+    "@react-native-async-storage/async-storage": "1.23.1",
+    "@react-navigation/bottom-tabs": "^6.6.1",
     "@react-navigation/native": "^6.1.18",
     "@react-navigation/native-stack": "^6.11.0",
-    "@react-navigation/bottom-tabs": "^6.6.1",
-    "react-native-screens": "~3.31.1",
-    "react-native-safe-area-context": "4.10.5",
-
-    "@react-native-async-storage/async-storage": "1.23.1",
-
+    "@supabase/supabase-js": "^2.45.4",
     "@tanstack/react-query": "^5.59.0",
-    "react-hook-form": "^7.53.0",
-    "zod": "^3.23.8",
-    "@hookform/resolvers": "^3.9.0",
-
+    "expo": "~51.0.0",
     "expo-print": "~13.0.1",
-    "expo-sharing": "~12.0.1"
+    "expo-sharing": "~12.0.1",
+    "expo-status-bar": "~1.12.1",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "react-hook-form": "^7.53.0",
+    "react-native": "0.74.5",
+    "react-native-safe-area-context": "4.10.5",
+    "react-native-screens": "~3.31.1",
+    "react-native-url-polyfill": "^2.0.0",
+    "react-native-web": "~0.19.10",
+    "zod": "^3.23.8"
   },
   "devDependencies": {
     "@babel/core": "^7.24.0",
+    "@types/react": "~18.2.79",
     "babel-plugin-module-resolver": "^5.0.2",
-    "typescript": "~5.3.3",
-    "@types/react": "~18.2.79"
+    "typescript": "~5.3.3"
   },
   "private": true
 }
@@ -4932,7 +5424,10 @@ emprestimo-app/
   "compilerOptions": {
     "target": "esnext",
     "module": "esnext",
-    "lib": ["dom", "esnext"],
+    "lib": [
+      "dom",
+      "esnext"
+    ],
     "jsx": "react-jsx",
     "strict": true,
     "moduleResolution": "bundler",
@@ -4940,10 +5435,16 @@ emprestimo-app/
     "esModuleInterop": true,
     "skipLibCheck": true,
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": [
+        "./src/*"
+      ]
     }
   },
-  "include": ["**/*.ts", "**/*.tsx"]
+  "include": [
+    "**/*.ts",
+    "**/*.tsx"
+  ],
+  "extends": "expo/tsconfig.base"
 }
 </file>
 

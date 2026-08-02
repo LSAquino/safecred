@@ -11,24 +11,115 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { supabase } from "@/services/supabase";
+import { useAuth } from "@/hooks/useAuth";
+import type { StatusClienteGrupo } from "@/types/database";
 
 type TipoJuros = "SIMPLES" | "COMPOSTO" | "PRICE";
 type Periodicidade = "SEMANAL" | "QUINZENAL" | "MENSAL";
 
+interface ClienteVinculado {
+  id: string;
+  nome: string;
+  cpf: string;
+  status: StatusClienteGrupo;
+  detalheStatus: string;
+}
+
 interface ParcelaCronograma {
   numero: number;
   dataVencimento: string;
+  dataVencimentoIso: string;
   valorParcela: number;
 }
 
 export function SimuladorScreen({ navigation }: any) {
-  // Inputs do Formulário
+  const { session } = useAuth();
+
+  // Estado do Vínculo de Cliente & Trava CPF
+  const [cpfBusca, setCpfBusca] = useState("");
+  const [buscandoCpf, setBuscandoCpf] = useState(false);
+  const [clienteVinculado, setClienteVinculado] = useState<ClienteVinculado | null>(null);
+
+  // Inputs do Formulário da Simulação
   const [valorPrincipalStr, setValorPrincipalStr] = useState("1000");
   const [taxaJurosStr, setTaxaJurosStr] = useState("10"); // 10%
   const [qtdParcelasStr, setQtdParcelasStr] = useState("4");
   const [tipoJuros, setTipoJuros] = useState<TipoJuros>("SIMPLES");
   const [periodicidade, setPeriodicidade] = useState<Periodicidade>("MENSAL");
   const [salvando, setSalvando] = useState(false);
+
+  // Função para Vincular Cliente por CPF chamando Supabase
+  async function handleBuscarEVincularCliente() {
+    if (!cpfBusca.trim()) {
+      Alert.alert("Atenção", "Digite um CPF/CNPJ para buscar e vincular.");
+      return;
+    }
+
+    setBuscandoCpf(true);
+    setClienteVinculado(null);
+
+    try {
+      const cpfLimpo = cpfBusca.replace(/\D/g, "");
+
+      // 1. RPC real para checar status (LIBERADO, ATENCAO, BLOQUEADO)
+      const { data: statusRpc, error: errorRpc } = await supabase.rpc("obter_status_detalhado_cliente", {
+        p_cpf_cnpj: cpfBusca,
+      });
+
+      if (errorRpc) {
+        Alert.alert("Erro na Busca", errorRpc.message);
+        return;
+      }
+
+      const statusReal = (statusRpc as StatusClienteGrupo) || "LIBERADO";
+
+      // 2. SELECT id, nome FROM clientes WHERE cpf_cnpj = busca (ou cpf_cnpj.eq.cpfLimpo)
+      const { data: clienteBanco, error: errorCliente } = await supabase
+        .from("clientes")
+        .select("id, nome, cpf_cnpj")
+        .or(`cpf_cnpj.eq.${cpfBusca},cpf_cnpj.eq.${cpfLimpo}`)
+        .maybeSingle();
+
+      if (errorCliente) {
+        Alert.alert("Erro ao Consultar Cliente", errorCliente.message);
+        return;
+      }
+
+      if (!clienteBanco) {
+        Alert.alert(
+          "Cliente Não Encontrado",
+          "Nenhum cliente cadastrado foi encontrado com este CPF/CNPJ. Cadastre o cliente primeiro."
+        );
+        return;
+      }
+
+      let detalhe = "";
+      if (statusReal === "LIBERADO") {
+        detalhe = "CPF sem registros de inadimplência. Liberado para concessão de crédito.";
+      } else if (statusReal === "ATENCAO") {
+        detalhe = "Possui contrato ativo em andamento no sistema.";
+      } else if (statusReal === "BLOQUEADO") {
+        detalhe = "ALERTA: Parcela em atraso / inadimplente. Empréstimo bloqueado.";
+      }
+
+      setClienteVinculado({
+        id: clienteBanco.id,
+        nome: clienteBanco.nome,
+        cpf: clienteBanco.cpf_cnpj,
+        status: statusReal,
+        detalheStatus: detalhe,
+      });
+    } catch (err: any) {
+      Alert.alert("Erro", err.message || "Falha ao consultar CPF do cliente.");
+    } finally {
+      setBuscandoCpf(false);
+    }
+  }
+
+  function handleDesvincularCliente() {
+    setClienteVinculado(null);
+    setCpfBusca("");
+  }
 
   // Cálculo Automático da Parcela e Cronograma de Cobrança
   const resultadoSimulacao = useMemo(() => {
@@ -58,7 +149,6 @@ export function SimuladorScreen({ navigation }: any) {
       valorTotalComJuros = valorPrincipal * Math.pow(1 + i, qtdParcelas);
       valorParcela = valorTotalComJuros / qtdParcelas;
     } else {
-      // Amortização Fixa (Tabela Price)
       if (i > 0) {
         valorParcela = (valorPrincipal * (i * Math.pow(1 + i, qtdParcelas))) / (Math.pow(1 + i, qtdParcelas) - 1);
       } else {
@@ -81,10 +171,17 @@ export function SimuladorScreen({ navigation }: any) {
         dataVenc.setMonth(hoje.getMonth() + index);
       }
 
+      const ano = dataVenc.getFullYear();
+      const mes = String(dataVenc.getMonth() + 1).padStart(2, "0");
+      const dia = String(dataVenc.getDate()).padStart(2, "0");
+      const dataVencimentoIso = `${ano}-${mes}-${dia}`;
+      const dataVencimentoStr = `${dia}/${mes}/${ano}`;
+
       cronograma.push({
         numero: index,
-        dataVencimento: dataVenc.toLocaleDateString("pt-BR"),
-        valorParcela: valorParcela,
+        dataVencimento: dataVencimentoStr,
+        dataVencimentoIso,
+        valorParcela,
       });
     }
 
@@ -96,31 +193,83 @@ export function SimuladorScreen({ navigation }: any) {
     };
   }, [valorPrincipalStr, taxaJurosStr, qtdParcelasStr, tipoJuros, periodicidade]);
 
+  // Validação estrita para concessão do empréstimo:
+  const podeConceder =
+    clienteVinculado !== null &&
+    clienteVinculado.status !== "BLOQUEADO" &&
+    resultadoSimulacao.valorTotalComJuros > 0;
+
   async function handleEfetivarEmprestimo() {
-    if (resultadoSimulacao.valorTotalComJuros <= 0) {
-      Alert.alert("Erro", "Forneça valores válidos para efetivar o empréstimo.");
+    if (!podeConceder) {
+      if (!clienteVinculado) {
+        Alert.alert("Vínculo Obrigatório", "Busque e vincule um cliente cadastrado antes de conceder o empréstimo.");
+      } else if (clienteVinculado.status === "BLOQUEADO") {
+        Alert.alert("Empréstimo Bloqueado", "Este cliente está com a trava de inadimplência ativa.");
+      }
       return;
     }
 
     setSalvando(true);
     try {
-      // TODO: Integrar Supabase (Inserção na tabela emprestimos e parcelas)
+      const valorPrincipal = parseFloat(valorPrincipalStr.replace(",", ".")) || 0;
+      const taxaJuros = parseFloat(taxaJurosStr.replace(",", ".")) || 0;
+
+      // a) INSERT na tabela emprestimos incluindo usuario_id
+      const { data: novoEmprestimo, error: errEmprestimo } = await (supabase.from("emprestimos") as any)
+        .insert({
+          cliente_id: clienteVinculado.id,
+          usuario_id: session?.user?.id,
+          valor_principal: valorPrincipal,
+          taxa_juros_mensal: taxaJuros,
+          status: "ATIVO",
+        })
+        .select("id")
+        .single();
+
+      if (errEmprestimo) {
+        Alert.alert("Erro ao Conceder Empréstimo", errEmprestimo.message);
+        return;
+      }
+
+      const emprestimoId = novoEmprestimo.id;
+
+      // b) Laço for para inserção em cascata na tabela parcelas
+      for (const p of resultadoSimulacao.cronograma) {
+        const { error: errParcela } = await (supabase.from("parcelas") as any).insert({
+          emprestimo_id: emprestimoId,
+          numero_parcela: p.numero,
+          data_vencimento: p.dataVencimentoIso,
+          valor_parcela: p.valorParcela,
+          status_pagamento: "PENDENTE",
+        });
+
+        if (errParcela) {
+          console.error(`Erro ao inserir parcela ${p.numero}:`, errParcela);
+          throw new Error(`Erro ao gerar parcela ${p.numero}: ${errParcela.message}`);
+        }
+      }
+
+      // Alerta de Sucesso e Redirecionamento para o Dashboard
       Alert.alert(
-        "Empréstimo Concedido!",
-        `Contrato de R$ ${resultadoSimulacao.valorTotalComJuros.toFixed(
+        "Sucesso!",
+        `Empréstimo concedido com sucesso para ${clienteVinculado.nome}!\nContrato de R$ ${resultadoSimulacao.valorTotalComJuros.toFixed(
           2
-        )} em ${qtdParcelasStr}x de R$ ${resultadoSimulacao.valorParcela.toFixed(
-          2
-        )} gerado com sucesso!`,
+        )} gerado com ${resultadoSimulacao.cronograma.length} parcelas.`,
         [
           {
             text: "OK",
-            onPress: () => navigation?.goBack?.(),
+            onPress: () => {
+              if (navigation && typeof navigation.navigate === "function") {
+                navigation.navigate("Dashboard");
+              } else if (navigation && typeof navigation.goBack === "function") {
+                navigation.goBack();
+              }
+            },
           },
         ]
       );
     } catch (err: any) {
-      Alert.alert("Erro", "Falha ao gravar contrato no banco.");
+      Alert.alert("Erro ao Gravar Contrato", err.message || "Falha ao gravar contrato no banco.");
     } finally {
       setSalvando(false);
     }
@@ -128,15 +277,16 @@ export function SimuladorScreen({ navigation }: any) {
 
   function handleExportarPDF() {
     Alert.alert(
-      "Exportação PDF",
-      "Gerando contrato formatado com cronograma e cláusulas da Empresa X em PDF..."
+      "Exportar PDF",
+      `Gerando proposta em PDF para ${clienteVinculado ? clienteVinculado.nome : "Cliente não informado"}...`
     );
   }
 
   function handleEnviarWhatsApp() {
+    const nomeCliente = clienteVinculado ? clienteVinculado.nome : "Cliente";
     Alert.alert(
-      "WhatsApp",
-      `Enviando resumo do empréstimo:\n\n*Empresa X — Proposta*\nValor: R$ ${valorPrincipalStr}\nParcelas: ${qtdParcelasStr}x de R$ ${resultadoSimulacao.valorParcela.toFixed(
+      "Enviar WhatsApp",
+      `Enviando resumo da proposta para ${nomeCliente}:\n\nValor: R$ ${valorPrincipalStr}\nParcelas: ${qtdParcelasStr}x de R$ ${resultadoSimulacao.valorParcela.toFixed(
         2
       )} (${periodicidade})`
     );
@@ -149,16 +299,98 @@ export function SimuladorScreen({ navigation }: any) {
         <View style={styles.header}>
           <Text style={styles.titulo}>Simulador de Empréstimo</Text>
           <Text style={styles.subtitulo}>
-            Calcule parcelas, taxas e gere o cronograma de cobrança
+            Vincule o cliente, calcule parcelas e emita a proposta
           </Text>
         </View>
 
-        {/* CARD DE PARÂMETROS */}
+        {/* MÓDULO: VINCULAR CLIENTE & TRAVA DE INADIMPLÊNCIA (SUPABASE REAL) */}
+        <View style={styles.cardVincularCliente}>
+          <Text style={styles.cardVincularTitle}>👤 Vincular Cliente (Trava CPF)</Text>
+
+          {!clienteVinculado ? (
+            <View style={styles.vincularInputRow}>
+              <TextInput
+                style={styles.inputCpfBusca}
+                placeholder="Digite o CPF do Cliente..."
+                placeholderTextColor="#94A3B8"
+                keyboardType="numeric"
+                value={cpfBusca}
+                onChangeText={setCpfBusca}
+              />
+              <TouchableOpacity
+                style={styles.btnBuscarCpf}
+                onPress={handleBuscarEVincularCliente}
+                disabled={buscandoCpf}
+                activeOpacity={0.8}
+              >
+                {buscandoCpf ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={styles.btnBuscarCpfTexto}>Vincular</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.clienteInfoCard}>
+              <View style={styles.clienteInfoTop}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.clienteNomeText}>{clienteVinculado.nome}</Text>
+                  <Text style={styles.clienteCpfText}>CPF: {clienteVinculado.cpf}</Text>
+                </View>
+
+                {/* VISUALIZAÇÃO DO STATUS DA TRAVA ANTI-INADIMPLÊNCIA */}
+                <View
+                  style={[
+                    styles.badgeStatusTrava,
+                    clienteVinculado.status === "LIBERADO" && styles.badgeStatusLiberado,
+                    clienteVinculado.status === "ATENCAO" && styles.badgeStatusAtenção,
+                    clienteVinculado.status === "BLOQUEADO" && styles.badgeStatusBloqueado,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.badgeStatusTravaText,
+                      clienteVinculado.status === "LIBERADO" && styles.textLiberado,
+                      clienteVinculado.status === "ATENCAO" && styles.textAtenção,
+                      clienteVinculado.status === "BLOQUEADO" && styles.textBloqueado,
+                    ]}
+                  >
+                    {clienteVinculado.status === "LIBERADO" && "🟢 Liberado"}
+                    {clienteVinculado.status === "ATENCAO" && "🟡 Atenção"}
+                    {clienteVinculado.status === "BLOQUEADO" && "🔴 Bloqueado"}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.clienteDetalheText}>{clienteVinculado.detalheStatus}</Text>
+
+              {clienteVinculado.status === "BLOQUEADO" && (
+                <View style={styles.alertaTravaAtiva}>
+                  <Text style={styles.alertaTravaAtivaTexto}>
+                    ⚠️ Trava Anti-Inadimplência Ativa: A concessão deste empréstimo está bloqueada.
+                  </Text>
+                </View>
+              )}
+
+              <TouchableOpacity style={styles.btnTrocarCliente} onPress={handleDesvincularCliente}>
+                <Text style={styles.btnTrocarClienteTexto}>Alterar Cliente Vinculado</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {!clienteVinculado && (
+            <Text style={styles.avisoVinculoPendente}>
+              ⚠️ Vincule um cliente cadastrado com CPF liberado para habilitar a emissão do empréstimo.
+            </Text>
+          )}
+        </View>
+
+        {/* PARÂMETROS DA SIMULAÇÃO */}
         <View style={styles.cardForm}>
-          <Text style={styles.cardFormTitle}>Parâmetros do Contrato</Text>
+          <Text style={styles.cardFormTitle}>Parâmetros do Empréstimo</Text>
 
           <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>Valor do Empréstimo (R$)</Text>
+            <Text style={styles.inputLabel}>Valor Solicitado (R$)</Text>
             <TextInput
               style={styles.inputDestaque}
               placeholder="1.000,00"
@@ -313,16 +545,28 @@ export function SimuladorScreen({ navigation }: any) {
             </TouchableOpacity>
           </View>
 
+          {/* BOTÃO FINAL DE CONCEDER EMPRÉSTIMO COM ESTADO DISABLED QUANDO INCOMPÁTIVEL */}
           <TouchableOpacity
-            style={styles.btnEfetivar}
+            style={[styles.btnEfetivar, !podeConceder && styles.btnEfetivarDisabled]}
             onPress={handleEfetivarEmprestimo}
-            disabled={salvando}
+            disabled={!podeConceder || salvando}
             activeOpacity={0.8}
           >
             {salvando ? (
               <ActivityIndicator color="#FFFFFF" />
             ) : (
-              <Text style={styles.btnEfetivarTexto}>CONCEDER EMPRÉSTIMO</Text>
+              <Text
+                style={[
+                  styles.btnEfetivarTexto,
+                  !podeConceder && styles.btnEfetivarTextoDisabled,
+                ]}
+              >
+                {!clienteVinculado
+                  ? "VINCULE UM CLIENTE PARA CONCEDER"
+                  : clienteVinculado.status === "BLOQUEADO"
+                  ? "EMPRÉSTIMO BLOQUEADO (CLIENTE EM ATRASO)"
+                  : "CONCEDER EMPRÉSTIMO"}
+              </Text>
             )}
           </TouchableOpacity>
         </View>
@@ -352,6 +596,127 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: "#64748B",
     marginTop: 2,
+  },
+  cardVincularCliente: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: "#3B82F6",
+    marginBottom: 16,
+    elevation: 2,
+  },
+  cardVincularTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1E293B",
+    marginBottom: 12,
+  },
+  vincularInputRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  inputCpfBusca: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: "#0F172A",
+  },
+  btnBuscarCpf: {
+    backgroundColor: "#2563EB",
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  btnBuscarCpfTexto: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  avisoVinculoPendente: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 10,
+  },
+  clienteInfoCard: {
+    backgroundColor: "#F8FAFC",
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  clienteInfoTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 6,
+  },
+  clienteNomeText: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  clienteCpfText: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  badgeStatusTrava: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  badgeStatusLiberado: {
+    backgroundColor: "#DCFCE7",
+    borderColor: "#86EFAC",
+  },
+  badgeStatusAtenção: {
+    backgroundColor: "#FEF3C7",
+    borderColor: "#FDE047",
+  },
+  badgeStatusBloqueado: {
+    backgroundColor: "#FEE2E2",
+    borderColor: "#FCA5A5",
+  },
+  badgeStatusTravaText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  textLiberado: { color: "#15803D" },
+  textAtenção: { color: "#B45309" },
+  textBloqueado: { color: "#B91C1C" },
+  clienteDetalheText: {
+    fontSize: 12,
+    color: "#334155",
+    marginTop: 4,
+  },
+  alertaTravaAtiva: {
+    backgroundColor: "#FEE2E2",
+    borderRadius: 8,
+    padding: 8,
+    marginTop: 8,
+  },
+  alertaTravaAtivaTexto: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#991B1B",
+  },
+  btnTrocarCliente: {
+    marginTop: 10,
+    alignSelf: "flex-start",
+  },
+  btnTrocarClienteTexto: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#2563EB",
+    textDecorationLine: "underline",
   },
   cardForm: {
     backgroundColor: "#FFFFFF",
@@ -565,10 +930,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     elevation: 3,
   },
+  btnEfetivarDisabled: {
+    backgroundColor: "#94A3B8",
+    elevation: 0,
+  },
   btnEfetivarTexto: {
     color: "#FFFFFF",
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "800",
-    letterSpacing: 0.8,
+    letterSpacing: 0.5,
+  },
+  btnEfetivarTextoDisabled: {
+    color: "#F1F5F9",
   },
 });

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   View,
   Text,
@@ -7,12 +7,17 @@ import {
   FlatList,
   StyleSheet,
   SafeAreaView,
+  ActivityIndicator,
+  RefreshControl,
+  Alert,
 } from "react-native";
+import { supabase } from "@/services/supabase";
+import { useAuth } from "@/hooks/useAuth";
 import type { StatusEmprestimo } from "@/types/database";
 
 export type FiltroStatus = "TODOS" | StatusEmprestimo | "EM_ATRASO";
 
-export interface EmprestimoItemMock {
+export interface EmprestimoItem {
   id: string;
   codigoContrato: string;
   clienteNome: string;
@@ -25,63 +30,138 @@ export interface EmprestimoItemMock {
   proximoVencimento: string;
 }
 
-const CONTRATOS_MOCK: EmprestimoItemMock[] = [
-  {
-    id: "emp-101",
-    codigoContrato: "#EMP-2026-001",
-    clienteNome: "Maria Oliveira Santos",
-    clienteCpf: "987.654.321-11",
-    filialNome: "Filial Y",
-    valorPrincipal: 2000.0,
-    valorTotalComJuros: 2400.0,
-    parcelasPagamentoInfo: "3/6 pagas",
-    statusDisplay: "ATIVO",
-    proximoVencimento: "15/08/2026",
-  },
-  {
-    id: "emp-102",
-    codigoContrato: "#EMP-2026-002",
-    clienteNome: "Carlos Eduardo Costa",
-    clienteCpf: "456.789.012-22",
-    filialNome: "Filial W",
-    valorPrincipal: 1500.0,
-    valorTotalComJuros: 1800.0,
-    parcelasPagamentoInfo: "1/4 pagas",
-    statusDisplay: "EM_ATRASO",
-    proximoVencimento: "15/07/2026 (Atrasada)",
-  },
-  {
-    id: "emp-103",
-    codigoContrato: "#EMP-2026-003",
-    clienteNome: "João da Silva Sauro",
-    clienteCpf: "123.456.789-00",
-    filialNome: "Filial Y",
-    valorPrincipal: 5000.0,
-    valorTotalComJuros: 6000.0,
-    parcelasPagamentoInfo: "12/12 pagas",
-    statusDisplay: "QUITADO",
-    proximoVencimento: "Quitado",
-  },
-  {
-    id: "emp-104",
-    codigoContrato: "#EMP-2026-004",
-    clienteNome: "Ana Paula Ferreira",
-    clienteCpf: "333.222.111-99",
-    filialNome: "Filial Z",
-    valorPrincipal: 1000.0,
-    valorTotalComJuros: 1150.0,
-    parcelasPagamentoInfo: "0/4 pagas",
-    statusDisplay: "CANCELADO",
-    proximoVencimento: "Contrato Cancelado",
-  },
-];
+function mapearEmprestimoDoBanco(item: any): EmprestimoItem {
+  const clienteNome = item.clientes?.nome || "Cliente Não Identificado";
+  const clienteCpf = item.clientes?.cpf_cnpj || "-";
+  const parcelas: any[] = Array.isArray(item.parcelas) ? item.parcelas : [];
+
+  // Ordena as parcelas pelo número ou data
+  parcelas.sort((a, b) => (a.numero_parcela || 0) - (b.numero_parcela || 0));
+
+  const totalParcelas = parcelas.length;
+  const pagasCount = parcelas.filter(
+    (p) => p.status_pagamento === "PAGA" || p.status_pagamento === "PAGO"
+  ).length;
+
+  const parcelasPagamentoInfo = `${pagasCount}/${totalParcelas} pagas`;
+
+  const valorPrincipal = Number(item.valor_principal) || 0;
+  const valorTotalComJuros = parcelas.reduce(
+    (acc, p) => acc + (Number(p.valor_parcela) || 0),
+    0
+  ) || valorPrincipal;
+
+  const pendentes = parcelas.filter(
+    (p) => p.status_pagamento !== "PAGA" && p.status_pagamento !== "PAGO"
+  );
+
+  const hojeZero = new Date();
+  hojeZero.setHours(0, 0, 0, 0);
+
+  const temAtrasada = parcelas.some((p) => {
+    if (p.status_pagamento === "PAGA" || p.status_pagamento === "PAGO") return false;
+    if (p.status_pagamento === "ATRASADA") return true;
+    if (p.data_vencimento) {
+      const dataVenc = new Date(p.data_vencimento);
+      return dataVenc < hojeZero;
+    }
+    return false;
+  });
+
+  let statusDisplay: "ATIVO" | "EM_ATRASO" | "QUITADO" | "CANCELADO" = "ATIVO";
+  if (item.status === "CANCELADO") {
+    statusDisplay = "CANCELADO";
+  } else if (item.status === "QUITADO" || (totalParcelas > 0 && pagasCount === totalParcelas)) {
+    statusDisplay = "QUITADO";
+  } else if (temAtrasada) {
+    statusDisplay = "EM_ATRASO";
+  } else {
+    statusDisplay = "ATIVO";
+  }
+
+  let proximoVencimento = "-";
+  if (statusDisplay === "CANCELADO") {
+    proximoVencimento = "Contrato Cancelado";
+  } else if (statusDisplay === "QUITADO") {
+    proximoVencimento = "Quitado";
+  } else if (pendentes.length > 0) {
+    const prox = pendentes[0];
+    if (prox.data_vencimento) {
+      const partesData = prox.data_vencimento.split("T")[0].split("-");
+      if (partesData.length === 3) {
+        const [ano, mes, dia] = partesData;
+        proximoVencimento = `${dia}/${mes}/${ano}`;
+      } else {
+        proximoVencimento = prox.data_vencimento;
+      }
+
+      const dataVenc = new Date(prox.data_vencimento);
+      if (prox.status_pagamento === "ATRASADA" || dataVenc < hojeZero) {
+        proximoVencimento += " (Atrasada)";
+      }
+    }
+  }
+
+  const codigoContrato = `#EMP-${item.id.substring(0, 8).toUpperCase()}`;
+
+  return {
+    id: item.id,
+    codigoContrato,
+    clienteNome,
+    clienteCpf,
+    filialNome: "Geral",
+    valorPrincipal,
+    valorTotalComJuros,
+    parcelasPagamentoInfo,
+    statusDisplay,
+    proximoVencimento,
+  };
+}
 
 export function ListaEmprestimosScreen({ navigation }: any) {
+  const { session, perfil } = useAuth();
   const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>("TODOS");
   const [busca, setBusca] = useState("");
+  const [contratos, setContratos] = useState<EmprestimoItem[]>([]);
+  const [carregando, setCarregando] = useState(false);
+
+  async function carregarEmprestimos() {
+    setCarregando(true);
+    try {
+      let query = supabase
+        .from("emprestimos")
+        .select("*, clientes(nome, cpf_cnpj), parcelas(status_pagamento, data_vencimento, valor_parcela, numero_parcela)")
+        .order("data_criacao", { ascending: false });
+
+      // Regra de Isolamento: Se não for ADMIN, filtra pelos empréstimos criados pelo operador logado
+      if (perfil?.role !== "ADMIN") {
+        if (session?.user?.id) {
+          query = query.eq("usuario_id", session.user.id);
+        }
+      }
+
+      const { data, error } = await query;
+
+      if (error) {
+        Alert.alert("Erro ao carregar empréstimos", error.message);
+        console.error("Erro Supabase Emprestimos:", error);
+      } else if (data) {
+        const mapeados = data.map(mapearEmprestimoDoBanco);
+        setContratos(mapeados);
+      }
+    } catch (err: any) {
+      console.error("Erro ao buscar empréstimos:", err);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => {
+    carregarEmprestimos();
+  }, [session, perfil]);
 
   const contratosFiltrados = useMemo(() => {
-    return CONTRATOS_MOCK.filter((item: EmprestimoItemMock) => {
+    return contratos.filter((item: EmprestimoItem) => {
       // Filtro por Status
       if (filtroStatus !== "TODOS" && item.statusDisplay !== filtroStatus) {
         return false;
@@ -96,7 +176,7 @@ export function ListaEmprestimosScreen({ navigation }: any) {
       }
       return true;
     });
-  }, [filtroStatus, busca]);
+  }, [contratos, filtroStatus, busca]);
 
   function handleAbrirSimulador() {
     if (navigation && typeof navigation.navigate === "function") {
@@ -178,104 +258,116 @@ export function ListaEmprestimosScreen({ navigation }: any) {
         </View>
 
         {/* LISTA DE CONTRATOS */}
-        <FlatList
-          data={contratosFiltrados}
-          keyExtractor={(item: EmprestimoItemMock) => item.id}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          renderItem={({ item }: { item: EmprestimoItemMock }) => (
-            <View style={styles.cardContrato}>
-              <View style={styles.cardContratoHeader}>
-                <View>
-                  <Text style={styles.codigoContrato}>{item.codigoContrato}</Text>
-                  <Text style={styles.nomeCliente}>{item.clienteNome}</Text>
-                </View>
+        {carregando && contratos.length === 0 ? (
+          <ActivityIndicator size="large" color="#1E3A8A" style={{ marginTop: 20 }} />
+        ) : (
+          <FlatList
+            data={contratosFiltrados}
+            keyExtractor={(item: EmprestimoItem) => item.id}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl refreshing={carregando} onRefresh={carregarEmprestimos} />
+            }
+            ListEmptyComponent={
+              <View style={styles.emptyContainer}>
+                <Text style={styles.emptyText}>Nenhum contrato de empréstimo encontrado.</Text>
+              </View>
+            }
+            renderItem={({ item }: { item: EmprestimoItem }) => (
+              <View style={styles.cardContrato}>
+                <View style={styles.cardContratoHeader}>
+                  <View>
+                    <Text style={styles.codigoContrato}>{item.codigoContrato}</Text>
+                    <Text style={styles.nomeCliente}>{item.clienteNome}</Text>
+                  </View>
 
-                {/* Badge de Status */}
-                <View
-                  style={[
-                    styles.badgeStatus,
-                    item.statusDisplay === "ATIVO" && styles.badgeAtivo,
-                    item.statusDisplay === "EM_ATRASO" && styles.badgeAtraso,
-                    item.statusDisplay === "QUITADO" && styles.badgeQuitado,
-                    item.statusDisplay === "CANCELADO" && styles.badgeCancelado,
-                  ]}
-                >
-                  <Text
+                  {/* Badge de Status */}
+                  <View
                     style={[
-                      styles.badgeText,
-                      item.statusDisplay === "ATIVO" && styles.textAtivo,
-                      item.statusDisplay === "EM_ATRASO" && styles.textAtraso,
-                      item.statusDisplay === "QUITADO" && styles.textQuitado,
-                      item.statusDisplay === "CANCELADO" && styles.textCancelado,
+                      styles.badgeStatus,
+                      item.statusDisplay === "ATIVO" && styles.badgeAtivo,
+                      item.statusDisplay === "EM_ATRASO" && styles.badgeAtraso,
+                      item.statusDisplay === "QUITADO" && styles.badgeQuitado,
+                      item.statusDisplay === "CANCELADO" && styles.badgeCancelado,
                     ]}
                   >
-                    {item.statusDisplay === "ATIVO" && "ATIVO"}
-                    {item.statusDisplay === "EM_ATRASO" && "EM ATRASO"}
-                    {item.statusDisplay === "QUITADO" && "QUITADO"}
-                    {item.statusDisplay === "CANCELADO" && "CANCELADO"}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.divisorCard} />
-
-              <View style={styles.cardContratoBody}>
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Unidade / Filial:</Text>
-                  <Text style={styles.infoValor}>{item.filialNome}</Text>
-                </View>
-
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Valor Concedido:</Text>
-                  <Text style={styles.infoValor}>R$ {item.valorPrincipal.toFixed(2)}</Text>
+                    <Text
+                      style={[
+                        styles.badgeText,
+                        item.statusDisplay === "ATIVO" && styles.textAtivo,
+                        item.statusDisplay === "EM_ATRASO" && styles.textAtraso,
+                        item.statusDisplay === "QUITADO" && styles.textQuitado,
+                        item.statusDisplay === "CANCELADO" && styles.textCancelado,
+                      ]}
+                    >
+                      {item.statusDisplay === "ATIVO" && "ATIVO"}
+                      {item.statusDisplay === "EM_ATRASO" && "EM ATRASO"}
+                      {item.statusDisplay === "QUITADO" && "QUITADO"}
+                      {item.statusDisplay === "CANCELADO" && "CANCELADO"}
+                    </Text>
+                  </View>
                 </View>
 
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Total com Juros:</Text>
-                  <Text style={styles.infoValorDestaque}>R$ {item.valorTotalComJuros.toFixed(2)}</Text>
+                <View style={styles.divisorCard} />
+
+                <View style={styles.cardContratoBody}>
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Unidade / Filial:</Text>
+                    <Text style={styles.infoValor}>{item.filialNome}</Text>
+                  </View>
+
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Valor Concedido:</Text>
+                    <Text style={styles.infoValor}>R$ {item.valorPrincipal.toFixed(2)}</Text>
+                  </View>
+
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Total com Juros:</Text>
+                    <Text style={styles.infoValorDestaque}>R$ {item.valorTotalComJuros.toFixed(2)}</Text>
+                  </View>
+
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Progresso das Parcelas:</Text>
+                    <Text style={styles.infoValorPagas}>{item.parcelasPagamentoInfo}</Text>
+                  </View>
+
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Próximo Vencimento:</Text>
+                    <Text
+                      style={[
+                        styles.infoValorVenc,
+                        item.statusDisplay === "EM_ATRASO" && styles.textAtraso,
+                      ]}
+                    >
+                      {item.proximoVencimento}
+                    </Text>
+                  </View>
                 </View>
 
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Progresso das Parcelas:</Text>
-                  <Text style={styles.infoValorPagas}>{item.parcelasPagamentoInfo}</Text>
-                </View>
-
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Próximo Vencimento:</Text>
-                  <Text
-                    style={[
-                      styles.infoValorVenc,
-                      item.statusDisplay === "EM_ATRASO" && styles.textAtraso,
-                    ]}
+                <View style={styles.cardContratoFooter}>
+                  <TouchableOpacity
+                    style={styles.btnAcaoSecundario}
+                    onPress={() => handleAbrirSimulador()}
                   >
-                    {item.proximoVencimento}
-                  </Text>
+                    <Text style={styles.btnAcaoSecundarioTexto}>Ver Cronograma</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.btnAcaoPrincipal}
+                    onPress={() => {
+                      if (navigation && typeof navigation.navigate === "function") {
+                        navigation.navigate("Cobranca");
+                      }
+                    }}
+                  >
+                    <Text style={styles.btnAcaoPrincipalTexto}>Ir para Cobrança</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
-
-              <View style={styles.cardContratoFooter}>
-                <TouchableOpacity
-                  style={styles.btnAcaoSecundario}
-                  onPress={() => handleAbrirSimulador()}
-                >
-                  <Text style={styles.btnAcaoSecundarioTexto}>Ver Cronograma</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.btnAcaoPrincipal}
-                  onPress={() => {
-                    if (navigation && typeof navigation.navigate === "function") {
-                      navigation.navigate("Cobranca");
-                    }
-                  }}
-                >
-                  <Text style={styles.btnAcaoPrincipalTexto}>Ir para Cobrança</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-        />
+            )}
+          />
+        )}
       </View>
     </SafeAreaView>
   );
@@ -354,6 +446,14 @@ const styles = StyleSheet.create({
   listContent: {
     gap: 12,
     paddingBottom: 24,
+  },
+  emptyContainer: {
+    padding: 24,
+    alignItems: "center",
+  },
+  emptyText: {
+    color: "#64748B",
+    fontSize: 14,
   },
   cardContrato: {
     backgroundColor: "#FFFFFF",

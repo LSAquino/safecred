@@ -48,17 +48,37 @@ export function CadastroClienteScreen({ navigation }: any) {
 
     setSalvando(true);
     try {
-      // TODO: Integrar Supabase (Inserção na tabela public.clientes)
-      const { error } = await (supabase.from("clientes") as any).insert({
-        nome,
-        cpf_cnpj: cpfCnpj,
-        telefone,
+      // Limpa a formatação do CPF/CNPJ (removendo pontos e traços)
+      const cpfCnpjLimpo = cpfCnpj.replace(/\D/g, "");
+
+      const { error } = await supabase.from("clientes").insert({
+        nome: nome.trim(),
+        cpf_cnpj: cpfCnpjLimpo,
+        telefone: telefone.trim(),
       });
 
       if (error) {
-        Alert.alert("Erro ao Cadastrar", error.message);
+        if (
+          error.code === "23505" ||
+          (error as any).status === 409 ||
+          error.message?.toLowerCase().includes("duplicate") ||
+          error.message?.toLowerCase().includes("unique constraint")
+        ) {
+          Alert.alert("Erro", "Este CPF/CNPJ já está cadastrado no sistema.");
+        } else {
+          Alert.alert("Erro ao Cadastrar", error.message);
+        }
       } else {
-        Alert.alert("Sucesso!", "Cliente cadastrado com sucesso na base da Empresa X.");
+        Alert.alert("Sucesso!", "Cliente cadastrado com sucesso.", [
+          {
+            text: "OK",
+            onPress: () => {
+              if (navigation && typeof navigation.goBack === "function") {
+                navigation.goBack();
+              }
+            },
+          },
+        ]);
         if (navigation && typeof navigation.goBack === "function") {
           navigation.goBack();
         }

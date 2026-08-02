@@ -14,13 +14,13 @@ import {
 import { supabase } from "@/services/supabase";
 
 export function LoginScreen() {
+  const [isLogin, setIsLogin] = useState(true);
+
+  const [nome, setNome] = useState("");
   const [emailOuCpf, setEmailOuCpf] = useState("");
   const [senha, setSenha] = useState("");
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [carregando, setCarregando] = useState(false);
-
-  // Perfil simulado para demonstração de fluxo (Matriz vs Filial)
-  const [perfilSimulado, setPerfilSimulado] = useState<"ADMIN" | "OPERADOR">("OPERADOR");
 
   // Modal de Recuperação de Senha
   const [modalEsqueciSenhaVisible, setModalEsqueciSenhaVisible] = useState(false);
@@ -35,9 +35,8 @@ export function LoginScreen() {
 
     setCarregando(true);
     try {
-      // TODO: Integrar Supabase (Caso seja CPF, resolver CPF -> E-mail antes do signInWithPassword)
       const { error } = await supabase.auth.signInWithPassword({
-        email: emailOuCpf,
+        email: emailOuCpf.trim(),
         password: senha,
       });
 
@@ -51,6 +50,45 @@ export function LoginScreen() {
     }
   }
 
+  async function handleCriarConta() {
+    if (!nome || !emailOuCpf || !senha) {
+      Alert.alert("Atenção", "Por favor, preencha todos os campos para criar a conta.");
+      return;
+    }
+
+    if (senha.length < 6) {
+      Alert.alert("Atenção", "A senha deve conter no mínimo 6 caracteres.");
+      return;
+    }
+
+    setCarregando(true);
+    try {
+      const { error } = await supabase.auth.signUp({
+        email: emailOuCpf.trim(),
+        password: senha,
+        options: {
+          data: {
+            nome: nome.trim(),
+          },
+        },
+      });
+
+      if (error) {
+        Alert.alert("Erro ao criar conta", error.message);
+      } else {
+        Alert.alert(
+          "Sucesso!",
+          "Sua conta SafeCred foi criada com sucesso! Faça login para continuar."
+        );
+        setIsLogin(true);
+      }
+    } catch (err: any) {
+      Alert.alert("Erro de Conexão", err.message || "Não foi possível criar a conta.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
   async function handleRecuperarSenha() {
     if (!emailRecuperacao) {
       Alert.alert("Atenção", "Informe seu e-mail para receber as instruções.");
@@ -59,8 +97,7 @@ export function LoginScreen() {
 
     setEnviandoRecuperacao(true);
     try {
-      // TODO: Integrar Supabase resetPasswordForEmail
-      const { error } = await supabase.auth.resetPasswordForEmail(emailRecuperacao);
+      const { error } = await supabase.auth.resetPasswordForEmail(emailRecuperacao.trim());
       if (error) {
         Alert.alert("Erro", error.message);
       } else {
@@ -81,63 +118,44 @@ export function LoginScreen() {
         {/* Header Corporativo */}
         <View style={styles.headerContainer}>
           <View style={styles.logoBadge}>
-            <Text style={styles.logoTexto}>EX</Text>
+            <Text style={styles.logoTexto}>SC</Text>
           </View>
-          <Text style={styles.empresaTitulo}>EMPRESA X</Text>
-          <Text style={styles.empresaSubtitulo}>Sistema Integrado de Gestão de Empréstimos</Text>
+          <Text style={styles.empresaTitulo}>SafeCred</Text>
+          <Text style={styles.empresaSubtitulo}>Gestão Inteligente de Carteiras e Empréstimos</Text>
         </View>
 
-        {/* Card Principal de Login */}
+        {/* Card Principal de Login / Cadastro */}
         <View style={styles.cardLogin}>
-          <Text style={styles.cardHeaderTitle}>Acessar Conta</Text>
-          <Text style={styles.cardHeaderSub}>Informe suas credenciais para continuar</Text>
+          <Text style={styles.cardHeaderTitle}>
+            {isLogin ? "Acessar Conta" : "Criar Nova Conta"}
+          </Text>
+          <Text style={styles.cardHeaderSub}>
+            {isLogin
+              ? "Informe suas credenciais para continuar"
+              : "Preencha seus dados para se cadastrar no SafeCred"}
+          </Text>
 
-          {/* Seleção rápida de Perfil para testes de UI/UX */}
-          <View style={styles.selectorPerfilContainer}>
-            <Text style={styles.labelContexto}>Contexto de Login (Simulação):</Text>
-            <View style={styles.botoesPerfilGroup}>
-              <TouchableOpacity
-                style={[
-                  styles.btnPerfilOpcao,
-                  perfilSimulado === "OPERADOR" && styles.btnPerfilOpcaoAtivo,
-                ]}
-                onPress={() => setPerfilSimulado("OPERADOR")}
-              >
-                <Text
-                  style={[
-                    styles.textPerfilOpcao,
-                    perfilSimulado === "OPERADOR" && styles.textPerfilOpcaoAtivo,
-                  ]}
-                >
-                  Filial Y (Vendedor)
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.btnPerfilOpcao,
-                  perfilSimulado === "ADMIN" && styles.btnPerfilOpcaoAtivo,
-                ]}
-                onPress={() => setPerfilSimulado("ADMIN")}
-              >
-                <Text
-                  style={[
-                    styles.textPerfilOpcao,
-                    perfilSimulado === "ADMIN" && styles.textPerfilOpcaoAtivo,
-                  ]}
-                >
-                  Matriz X (Admin)
-                </Text>
-              </TouchableOpacity>
+          {/* Campo Nome Completo (Apenas no Cadastro) */}
+          {!isLogin && (
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Nome Completo</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Digite seu nome completo"
+                placeholderTextColor="#94A3B8"
+                autoCapitalize="words"
+                value={nome}
+                onChangeText={setNome}
+              />
             </View>
-          </View>
+          )}
 
           {/* Form Inputs */}
           <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>E-mail ou CPF</Text>
+            <Text style={styles.inputLabel}>E-mail</Text>
             <TextInput
               style={styles.input}
-              placeholder="Digite seu e-mail ou CPF"
+              placeholder="Digite seu e-mail"
               placeholderTextColor="#94A3B8"
               autoCapitalize="none"
               keyboardType="email-address"
@@ -149,9 +167,11 @@ export function LoginScreen() {
           <View style={styles.inputGroup}>
             <View style={styles.labelSenhaRow}>
               <Text style={styles.inputLabel}>Senha de Acesso</Text>
-              <TouchableOpacity onPress={() => setModalEsqueciSenhaVisible(true)}>
-                <Text style={styles.textEsqueciSenha}>Esqueceu a senha?</Text>
-              </TouchableOpacity>
+              {isLogin && (
+                <TouchableOpacity onPress={() => setModalEsqueciSenhaVisible(true)}>
+                  <Text style={styles.textEsqueciSenha}>Esqueceu a senha?</Text>
+                </TouchableOpacity>
+              )}
             </View>
             <View style={styles.inputSenhaWrapper}>
               <TextInput
@@ -171,25 +191,38 @@ export function LoginScreen() {
             </View>
           </View>
 
-          {/* Botão de Entrar */}
+          {/* Botão Principal (Entrar / Criar Conta) */}
           <TouchableOpacity
             style={[styles.btnEntrar, carregando && styles.btnEntrarDesabilitado]}
-            onPress={handleLogin}
+            onPress={isLogin ? handleLogin : handleCriarConta}
             disabled={carregando}
             activeOpacity={0.8}
           >
             {carregando ? (
               <ActivityIndicator color="#FFFFFF" />
             ) : (
-              <Text style={styles.btnEntrarTexto}>ENTRAR NO SISTEMA</Text>
+              <Text style={styles.btnEntrarTexto}>
+                {isLogin ? "ENTRAR NO SISTEMA" : "CRIAR CONTA"}
+              </Text>
             )}
+          </TouchableOpacity>
+
+          {/* Alternar entre Login e Cadastro */}
+          <TouchableOpacity
+            style={styles.toggleModeBtn}
+            onPress={() => setIsLogin(!isLogin)}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.toggleModeText}>
+              {isLogin ? "Não tem uma conta? Cadastre-se" : "Já possui conta? Faça login"}
+            </Text>
           </TouchableOpacity>
         </View>
 
         {/* Footer Institucional */}
         <View style={styles.footerInfo}>
-          <Text style={styles.footerText}>Conexão Criptografada SSL / RLS Ativo</Text>
-          <Text style={styles.footerVersion}>v1.0.0 — Matriz Empresa X</Text>
+          <Text style={styles.footerText}>Conexão Criptografada SSL / SafeCred SaaS</Text>
+          <Text style={styles.footerVersion}>v1.0.0 — SafeCred Platform</Text>
         </View>
       </ScrollView>
 
@@ -204,12 +237,12 @@ export function LoginScreen() {
           <View style={styles.modalContent}>
             <Text style={styles.modalTitulo}>Recuperação de Senha</Text>
             <Text style={styles.modalSub}>
-              Insira o e-mail cadastrado na Empresa X para receber o link de redefinição.
+              Insira o e-mail cadastrado no SafeCred para receber o link de redefinição.
             </Text>
 
             <TextInput
               style={styles.inputModal}
-              placeholder="seu.email@empresax.com.br"
+              placeholder="seu.email@safecred.com.br"
               placeholderTextColor="#94A3B8"
               keyboardType="email-address"
               autoCapitalize="none"
@@ -247,7 +280,7 @@ export function LoginScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: "#0F172A", // Dark Slate Blue corporativo
+    backgroundColor: "#0F172A",
   },
   scrollContent: {
     flexGrow: 1,
@@ -281,7 +314,7 @@ const styles = StyleSheet.create({
   },
   empresaTitulo: {
     color: "#FFFFFF",
-    fontSize: 24,
+    fontSize: 26,
     fontWeight: "800",
     letterSpacing: 1.5,
   },
@@ -311,46 +344,6 @@ const styles = StyleSheet.create({
     color: "#64748B",
     marginTop: 2,
     marginBottom: 20,
-  },
-  selectorPerfilContainer: {
-    backgroundColor: "#F8FAFC",
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  labelContexto: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#475569",
-    marginBottom: 8,
-  },
-  botoesPerfilGroup: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  btnPerfilOpcao: {
-    flex: 1,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-    backgroundColor: "#FFFFFF",
-    alignItems: "center",
-  },
-  btnPerfilOpcaoAtivo: {
-    backgroundColor: "#1E3A8A",
-    borderColor: "#1E3A8A",
-  },
-  textPerfilOpcao: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#475569",
-  },
-  textPerfilOpcaoAtivo: {
-    color: "#FFFFFF",
   },
   inputGroup: {
     marginBottom: 16,
@@ -422,6 +415,16 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "700",
     letterSpacing: 0.8,
+  },
+  toggleModeBtn: {
+    marginTop: 18,
+    alignItems: "center",
+    paddingVertical: 6,
+  },
+  toggleModeText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#2563EB",
   },
   footerInfo: {
     marginTop: 28,

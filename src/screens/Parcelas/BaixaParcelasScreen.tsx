@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   View,
   Text,
@@ -11,12 +11,14 @@ import {
   Alert,
   ScrollView,
   ActivityIndicator,
+  RefreshControl,
 } from "react-native";
 import { supabase } from "@/services/supabase";
+import { useAuth } from "@/hooks/useAuth";
 
 export type StatusParcelaVisual = "PAGA" | "PENDENTE" | "ATRASADA";
 
-export interface ParcelaMock {
+export interface ParcelaItem {
   id: string;
   contratoCodigo: string;
   clienteNome: string;
@@ -24,56 +26,22 @@ export interface ParcelaMock {
   numeroParcela: number;
   totalParcelas: number;
   dataVencimento: string;
+  dataVencimentoRaw: string;
   valorOriginal: number;
   diasAtraso: number;
   status: StatusParcelaVisual;
 }
 
-const PARCELAS_MOCK: ParcelaMock[] = [
-  {
-    id: "parc-1",
-    contratoCodigo: "#EMP-2026-002",
-    clienteNome: "Carlos Eduardo Costa",
-    clienteCpf: "456.789.012-22",
-    numeroParcela: 2,
-    totalParcelas: 4,
-    dataVencimento: "15/07/2026",
-    valorOriginal: 450.0,
-    diasAtraso: 14,
-    status: "ATRASADA",
-  },
-  {
-    id: "parc-2",
-    contratoCodigo: "#EMP-2026-001",
-    clienteNome: "Maria Oliveira Santos",
-    clienteCpf: "987.654.321-11",
-    numeroParcela: 4,
-    totalParcelas: 6,
-    dataVencimento: "29/07/2026",
-    valorOriginal: 400.0,
-    diasAtraso: 0,
-    status: "PENDENTE",
-  },
-  {
-    id: "parc-3",
-    contratoCodigo: "#EMP-2026-003",
-    clienteNome: "João da Silva Sauro",
-    clienteCpf: "123.456.789-00",
-    numeroParcela: 12,
-    totalParcelas: 12,
-    dataVencimento: "20/07/2026",
-    valorOriginal: 500.0,
-    diasAtraso: 0,
-    status: "PAGA",
-  },
-];
-
 export function BaixaParcelasScreen() {
+  const { session, perfil } = useAuth();
   const [filtroTab, setFiltroTab] = useState<"ATRASADAS" | "HOJE" | "TODAS">("ATRASADAS");
+
+  const [listaParcelas, setListaParcelas] = useState<ParcelaItem[]>([]);
+  const [carregando, setCarregando] = useState(false);
 
   // Modal de Baixa de Pagamento
   const [modalBaixaVisible, setModalBaixaVisible] = useState(false);
-  const [parcelaSelecionada, setParcelaSelecionada] = useState<ParcelaMock | null>(null);
+  const [parcelaSelecionada, setParcelaSelecionada] = useState<ParcelaItem | null>(null);
 
   // Formulário de Baixa
   const [tipoBaixa, setTipoBaixa] = useState<"TOTAL" | "PARCIAL" | "RENEGOCIACAO">("TOTAL");
@@ -87,7 +55,144 @@ export function BaixaParcelasScreen() {
   const [modalReciboVisible, setModalReciboVisible] = useState(false);
   const [dadosRecibo, setDadosRecibo] = useState<any>(null);
 
-  function abrirModalBaixa(parcela: ParcelaMock) {
+  async function carregarParcelas() {
+    setCarregando(true);
+    try {
+      let query = supabase
+        .from("parcelas")
+        .select("*, emprestimos!inner(id, usuario_id, clientes(nome, cpf_cnpj))")
+        .order("data_vencimento", { ascending: true });
+
+      // Regra de Isolamento: Se não for ADMIN, filtra pelas parcelas dos empréstimos do operador logado
+      if (perfil?.role !== "ADMIN") {
+        if (session?.user?.id) {
+          query = query.eq("emprestimos.usuario_id", session.user.id);
+        }
+      }
+
+      const { data, error } = await query;
+
+      if (error) {
+        Alert.alert("Erro ao carregar parcelas", error.message);
+        console.error("Erro Supabase Parcelas:", error);
+      } else if (data) {
+        const hojeIso = new Date().toISOString().split("T")[0];
+
+        const mapeadas: ParcelaItem[] = data.map((item: any) => {
+          let diasAtraso = 0;
+          const statusPag = item.status_pagamento || "PENDENTE";
+          const dataVencIso = item.data_vencimento ? item.data_vencimento.split("T")[0] : "";
+
+          if (statusPag !== "PAGA" && statusPag !== "PAGO" && dataVencIso) {
+            if (dataVencIso < hojeIso) {
+              const vencDate = new Date(dataVencIso + "T00:00:00");
+              const hojeDate = new Date(hojeIso + "T00:00:00");
+              const diffMs = hojeDate.getTime() - vencDate.getTime();
+              if (diffMs > 0) {
+                diasAtraso = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+              }
+            }
+          }
+
+          let statusVisual: StatusParcelaVisual = "PENDENTE";
+          if (statusPag === "PAGA" || statusPag === "PAGO") {
+            statusVisual = "PAGA";
+            diasAtraso = 0;
+          } else if (diasAtraso > 0 || statusPag === "ATRASADA") {
+            statusVisual = "ATRASADA";
+          } else {
+            statusVisual = "PENDENTE";
+          }
+
+          let dataVencFormatada = dataVencIso;
+          if (dataVencIso) {
+            const parts = dataVencIso.split("-");
+            if (parts.length === 3) {
+              dataVencFormatada = `${parts[2]}/${parts[1]}/${parts[0]}`;
+            }
+          }
+
+          const contratoId = item.emprestimos?.id || "";
+          const contratoCodigo = contratoId
+            ? `#EMP-${contratoId.substring(0, 8).toUpperCase()}`
+            : "#EMP-000";
+
+          return {
+            id: item.id,
+            contratoCodigo,
+            clienteNome: item.emprestimos?.clientes?.nome || "Cliente Não Identificado",
+            clienteCpf: item.emprestimos?.clientes?.cpf_cnpj || "-",
+            numeroParcela: item.numero_parcela || 1,
+            totalParcelas: item.numero_parcela || 1,
+            dataVencimento: dataVencFormatada,
+            dataVencimentoRaw: dataVencIso,
+            valorOriginal: Number(item.valor_parcela) || 0,
+            diasAtraso,
+            status: statusVisual,
+          };
+        });
+
+        setListaParcelas(mapeadas);
+      }
+    } catch (err: any) {
+      console.error("Erro ao buscar parcelas:", err);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => {
+    carregarParcelas();
+  }, [session, perfil]);
+
+  const hojeIso = new Date().toISOString().split("T")[0];
+
+  const metricas = useMemo(() => {
+    let valorAtrasado = 0;
+    let countAtrasado = 0;
+
+    let valorHoje = 0;
+    let countHoje = 0;
+
+    let valorPagas = 0;
+    let countPagas = 0;
+
+    listaParcelas.forEach((p) => {
+      if (p.status === "ATRASADA") {
+        valorAtrasado += p.valorOriginal;
+        countAtrasado += 1;
+      } else if (p.status !== "PAGA" && p.dataVencimentoRaw === hojeIso) {
+        valorHoje += p.valorOriginal;
+        countHoje += 1;
+      } else if (p.status === "PAGA") {
+        valorPagas += p.valorOriginal;
+        countPagas += 1;
+      }
+    });
+
+    return {
+      valorAtrasado,
+      countAtrasado,
+      valorHoje,
+      countHoje,
+      valorPagas,
+      countPagas,
+    };
+  }, [listaParcelas, hojeIso]);
+
+  const parcelasFiltradas = useMemo(() => {
+    return listaParcelas.filter((item) => {
+      if (filtroTab === "ATRASADAS") {
+        return item.status === "ATRASADA";
+      }
+      if (filtroTab === "HOJE") {
+        return item.status !== "PAGA" && item.dataVencimentoRaw === hojeIso;
+      }
+      return true; // "TODAS"
+    });
+  }, [listaParcelas, filtroTab, hojeIso]);
+
+  function abrirModalBaixa(parcela: ParcelaItem) {
     setParcelaSelecionada(parcela);
 
     // Calcular valor sugerido com juros/multa se houver atraso
@@ -112,22 +217,24 @@ export function BaixaParcelasScreen() {
     setSalvando(true);
 
     try {
-      // REGRA DO PROJETO: Não criar tabela de pagamentos.
-      // Atualizamos diretamente o registro da tabela 'parcelas'.
-      // TODO: Integrar Supabase UPDATE parcelas SET status_pagamento = 'PAGA'
-      const { error } = await (supabase
-        .from("parcelas") as any)
+      const { error } = await supabase
+        .from("parcelas")
         .update({
           status_pagamento: "PAGA",
         })
         .eq("id", parcelaSelecionada.id);
+
+      if (error) {
+        Alert.alert("Erro", error.message || "Não foi possível registrar a baixa da parcela.");
+        return;
+      }
 
       const recibo = {
         codigoRecibo: `REC-2026-${Math.floor(1000 + Math.random() * 9000)}`,
         cliente: parcelaSelecionada.clienteNome,
         cpf: parcelaSelecionada.clienteCpf,
         contrato: parcelaSelecionada.contratoCodigo,
-        parcelaNum: `${parcelaSelecionada.numeroParcela}/${parcelaSelecionada.totalParcelas}`,
+        parcelaNum: `Parcela ${parcelaSelecionada.numeroParcela}`,
         valorRecebido: parseFloat(valorPagoInput.replace(",", ".")),
         formaPagamento: formaPagamento,
         dataHora: new Date().toLocaleString("pt-BR"),
@@ -136,6 +243,9 @@ export function BaixaParcelasScreen() {
       setDadosRecibo(recibo);
       setModalBaixaVisible(false);
       setModalReciboVisible(true);
+
+      // Recarrega a lista do banco após a baixa
+      await carregarParcelas();
     } catch (err: any) {
       Alert.alert("Erro", "Não foi possível registrar a baixa da parcela.");
     } finally {
@@ -158,20 +268,26 @@ export function BaixaParcelasScreen() {
         <View style={styles.metricsRow}>
           <View style={[styles.metricCard, styles.metricCardDanger]}>
             <Text style={styles.metricLabelDanger}>EM ATRASO</Text>
-            <Text style={styles.metricValueDanger}>R$ 1.850,00</Text>
-            <Text style={styles.metricSubDanger}>🔴 6 parcelas</Text>
+            <Text style={styles.metricValueDanger}>
+              R$ {metricas.valorAtrasado.toFixed(2)}
+            </Text>
+            <Text style={styles.metricSubDanger}>🔴 {metricas.countAtrasado} parcelas</Text>
           </View>
 
           <View style={styles.metricCard}>
             <Text style={styles.metricLabel}>VENCEM HOJE</Text>
-            <Text style={styles.metricValueWarning}>R$ 400,00</Text>
-            <Text style={styles.metricSub}>🟡 1 parcela</Text>
+            <Text style={styles.metricValueWarning}>
+              R$ {metricas.valorHoje.toFixed(2)}
+            </Text>
+            <Text style={styles.metricSub}>🟡 {metricas.countHoje} parcelas</Text>
           </View>
 
           <View style={styles.metricCard}>
             <Text style={styles.metricLabel}>PAGAS NO MÊS</Text>
-            <Text style={styles.metricValueSuccess}>R$ 12.400,00</Text>
-            <Text style={styles.metricSubSuccess}>🟢 31 parcelas</Text>
+            <Text style={styles.metricValueSuccess}>
+              R$ {metricas.valorPagas.toFixed(2)}
+            </Text>
+            <Text style={styles.metricSubSuccess}>🟢 {metricas.countPagas} parcelas</Text>
           </View>
         </View>
 
@@ -184,7 +300,7 @@ export function BaixaParcelasScreen() {
             <Text
               style={[styles.filterTabText, filtroTab === "ATRASADAS" && styles.filterTabTextAtivo]}
             >
-              Em Atraso (6)
+              Em Atraso ({metricas.countAtrasado})
             </Text>
           </TouchableOpacity>
 
@@ -193,7 +309,7 @@ export function BaixaParcelasScreen() {
             onPress={() => setFiltroTab("HOJE")}
           >
             <Text style={[styles.filterTabText, filtroTab === "HOJE" && styles.filterTabTextAtivo]}>
-              Hoje / Semana
+              Hoje ({metricas.countHoje})
             </Text>
           </TouchableOpacity>
 
@@ -204,76 +320,88 @@ export function BaixaParcelasScreen() {
             <Text
               style={[styles.filterTabText, filtroTab === "TODAS" && styles.filterTabTextAtivo]}
             >
-              Todas
+              Todas ({listaParcelas.length})
             </Text>
           </TouchableOpacity>
         </View>
 
         {/* LISTA DE PARCELAS */}
-        <FlatList
-          data={PARCELAS_MOCK}
-          keyExtractor={(item: ParcelaMock) => item.id}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }: { item: ParcelaMock }) => (
-            <View style={styles.cardParcela}>
-              <View style={styles.cardParcelaHeader}>
-                <View>
-                  <Text style={styles.clienteNome}>{item.clienteNome}</Text>
-                  <Text style={styles.contratoSub}>
-                    {item.contratoCodigo} • Parcela {item.numeroParcela}/{item.totalParcelas}
-                  </Text>
-                </View>
+        {carregando && listaParcelas.length === 0 ? (
+          <ActivityIndicator size="large" color="#1E3A8A" style={{ marginTop: 20 }} />
+        ) : (
+          <FlatList
+            data={parcelasFiltradas}
+            keyExtractor={(item: ParcelaItem) => item.id}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.listContent}
+            refreshControl={
+              <RefreshControl refreshing={carregando} onRefresh={carregarParcelas} />
+            }
+            ListEmptyComponent={
+              <View style={styles.emptyContainer}>
+                <Text style={styles.emptyText}>Nenhuma parcela encontrada nesta categoria.</Text>
+              </View>
+            }
+            renderItem={({ item }: { item: ParcelaItem }) => (
+              <View style={styles.cardParcela}>
+                <View style={styles.cardParcelaHeader}>
+                  <View>
+                    <Text style={styles.clienteNome}>{item.clienteNome}</Text>
+                    <Text style={styles.contratoSub}>
+                      {item.contratoCodigo} • Parcela {item.numeroParcela}
+                    </Text>
+                  </View>
 
-                <View
-                  style={[
-                    styles.statusBadge,
-                    item.status === "ATRASADA" && styles.badgeAtrasada,
-                    item.status === "PENDENTE" && styles.badgePendente,
-                    item.status === "PAGA" && styles.badgePaga,
-                  ]}
-                >
-                  <Text
+                  <View
                     style={[
-                      styles.statusBadgeText,
-                      item.status === "ATRASADA" && styles.textAtrasada,
-                      item.status === "PENDENTE" && styles.textPendente,
-                      item.status === "PAGA" && styles.textPaga,
+                      styles.statusBadge,
+                      item.status === "ATRASADA" && styles.badgeAtrasada,
+                      item.status === "PENDENTE" && styles.badgePendente,
+                      item.status === "PAGA" && styles.badgePaga,
                     ]}
                   >
-                    {item.status === "ATRASADA" && `🔴 ${item.diasAtraso} dias em atraso`}
-                    {item.status === "PENDENTE" && "🟡 Vence em breve"}
-                    {item.status === "PAGA" && "🟢 Quitada"}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.statusBadgeText,
+                        item.status === "ATRASADA" && styles.textAtrasada,
+                        item.status === "PENDENTE" && styles.textPendente,
+                        item.status === "PAGA" && styles.textPaga,
+                      ]}
+                    >
+                      {item.status === "ATRASADA" && `🔴 ${item.diasAtraso} dias em atraso`}
+                      {item.status === "PENDENTE" && "🟡 Vence em breve"}
+                      {item.status === "PAGA" && "🟢 Quitada"}
+                    </Text>
+                  </View>
                 </View>
+
+                <View style={styles.divisor} />
+
+                <View style={styles.rowValores}>
+                  <View>
+                    <Text style={styles.valLabel}>Vencimento:</Text>
+                    <Text style={styles.valData}>{item.dataVencimento}</Text>
+                  </View>
+
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={styles.valLabel}>Valor Original:</Text>
+                    <Text style={styles.valOriginal}>R$ {item.valorOriginal.toFixed(2)}</Text>
+                  </View>
+                </View>
+
+                {item.status !== "PAGA" && (
+                  <TouchableOpacity
+                    style={styles.btnDarBaixa}
+                    onPress={() => abrirModalBaixa(item)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.btnDarBaixaTexto}>REGISTRAR BAIXA / PAGAMENTO</Text>
+                  </TouchableOpacity>
+                )}
               </View>
-
-              <View style={styles.divisor} />
-
-              <View style={styles.rowValores}>
-                <View>
-                  <Text style={styles.valLabel}>Vencimento:</Text>
-                  <Text style={styles.valData}>{item.dataVencimento}</Text>
-                </View>
-
-                <View style={{ alignItems: "flex-end" }}>
-                  <Text style={styles.valLabel}>Valor Original:</Text>
-                  <Text style={styles.valOriginal}>R$ {item.valorOriginal.toFixed(2)}</Text>
-                </View>
-              </View>
-
-              {item.status !== "PAGA" && (
-                <TouchableOpacity
-                  style={styles.btnDarBaixa}
-                  onPress={() => abrirModalBaixa(item)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.btnDarBaixaTexto}>REGISTRAR BAIXA / PAGAMENTO</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
-        />
+            )}
+          />
+        )}
       </View>
 
       {/* MODAL DE REGISTRO DE PAGAMENTO */}
@@ -605,6 +733,14 @@ const styles = StyleSheet.create({
   listContent: {
     gap: 12,
     paddingBottom: 24,
+  },
+  emptyContainer: {
+    padding: 24,
+    alignItems: "center",
+  },
+  emptyText: {
+    color: "#64748B",
+    fontSize: 14,
   },
   cardParcela: {
     backgroundColor: "#FFFFFF",

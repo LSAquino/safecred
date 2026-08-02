@@ -64,7 +64,7 @@ export function AppStack() {
   return (
     <Tab.Navigator
       screenOptions={{
-        headerShown: true,
+        headerShown: false,
         tabBarActiveTintColor: "#1E3A8A",
         tabBarInactiveTintColor: "#64748B",
         tabBarStyle: {
@@ -86,12 +86,12 @@ export function AppStack() {
       <Tab.Screen
         name="ClientesStack"
         component={ClientesStackNavigator}
-        options={{ title: "Clientes", headerShown: false }}
+        options={{ title: "Clientes" }}
       />
       <Tab.Screen
         name="EmprestimosStack"
         component={EmprestimosStackNavigator}
-        options={{ title: "Empréstimos", headerShown: false }}
+        options={{ title: "Empréstimos" }}
       />
       <Tab.Screen
         name="Cobranca"

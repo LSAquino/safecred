@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -7,26 +7,134 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
+  Alert,
+  Platform,
 } from "react-native";
+import { supabase } from "@/services/supabase";
 import { useAuth } from "@/hooks/useAuth";
 
-export function DashboardScreen() {
-  const { perfil } = useAuth();
-  
-  // Para fins de demonstração visual completa de ambos os contextos,
-  // permitimos alternar a role caso perfil seja indefinido ou no preview.
-  const [roleSimulada, setRoleSimulada] = useState<"ADMIN" | "OPERADOR">(
-    perfil?.role ?? "ADMIN"
-  );
-
+export function DashboardScreen({ navigation }: any) {
+  const { session, perfil, sair } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
 
-  const isAdmin = roleSimulada === "ADMIN";
+  const [totalEmprestado, setTotalEmprestado] = useState(0);
+  const [recebimentosHoje, setRecebimentosHoje] = useState(0);
+  const [qtdVencemHoje, setQtdVencemHoje] = useState(0);
+  const [qtdAtrasadas, setQtdAtrasadas] = useState(0);
 
-  function onRefresh() {
+  const [totalVencimentoSemana, setTotalVencimentoSemana] = useState(0);
+  const [qtdVencimentoSemana, setQtdVencimentoSemana] = useState(0);
+
+  async function handleSair() {
+    if (Platform.OS === "web") {
+      if (window.confirm("Deseja realmente desconectar?")) {
+        await sair();
+      }
+    } else {
+      Alert.alert("Sair", "Deseja desconectar?", [
+        { text: "Cancelar", style: "cancel" },
+        { text: "Sair", style: "destructive", onPress: sair },
+      ]);
+    }
+  }
+
+  async function carregarDashboard() {
+    try {
+      const hojeIso = new Date().toISOString().split("T")[0];
+
+      const hojeDate = new Date();
+      const daquiA7Dias = new Date();
+      daquiA7Dias.setDate(hojeDate.getDate() + 7);
+      const semanaIso = daquiA7Dias.toISOString().split("T")[0];
+
+      // a) SELECT valor_principal FROM emprestimos
+      let queryEmprestimos = supabase.from("emprestimos").select("valor_principal");
+      if (perfil?.role !== "ADMIN" && session?.user?.id) {
+        queryEmprestimos = queryEmprestimos.eq("usuario_id", session.user.id);
+      }
+
+      const { data: emprestimosData, error: errEmprestimos } = await queryEmprestimos;
+      if (!errEmprestimos && emprestimosData) {
+        const sumEmprestado = emprestimosData.reduce(
+          (acc, item) => acc + (Number(item.valor_principal) || 0),
+          0
+        );
+        setTotalEmprestado(sumEmprestado);
+      }
+
+      // b) SELECT *, emprestimos!inner(usuario_id) FROM parcelas
+      let queryParcelas = supabase
+        .from("parcelas")
+        .select("*, emprestimos!inner(usuario_id)");
+
+      if (perfil?.role !== "ADMIN" && session?.user?.id) {
+        queryParcelas = queryParcelas.eq("emprestimos.usuario_id", session.user.id);
+      }
+
+      const { data: parcelasData, error: errParcelas } = await queryParcelas;
+
+      if (!errParcelas && parcelasData) {
+        let sumRecebimentosHoje = 0;
+        let countVencemHoje = 0;
+        let countAtrasadas = 0;
+        let sumVencSemana = 0;
+        let countVencSemana = 0;
+
+        parcelasData.forEach((p: any) => {
+          const status = p.status_pagamento || "PENDENTE";
+          const dataVencStr = p.data_vencimento ? p.data_vencimento.split("T")[0] : "";
+          const valor = Number(p.valor_parcela) || 0;
+
+          // recebimentosHoje: Soma do valor_parcela onde status_pagamento === 'PAGA' ou 'PAGO'
+          if (status === "PAGA" || status === "PAGO") {
+            sumRecebimentosHoje += valor;
+          }
+
+          // qtdVencemHoje: Contagem onde status_pagamento === 'PENDENTE' e data_vencimento for exatamente a data de hoje
+          if (status === "PENDENTE" && dataVencStr === hojeIso) {
+            countVencemHoje += 1;
+          }
+
+          // qtdAtrasadas: Contagem onde status_pagamento === 'ATRASADA' ou (pendente com vencimento < hojeIso)
+          if (
+            status === "ATRASADA" ||
+            (status !== "PAGA" && status !== "PAGO" && dataVencStr && dataVencStr < hojeIso)
+          ) {
+            countAtrasadas += 1;
+          }
+
+          // Projeção Vencimentos da Semana
+          if (status !== "PAGA" && status !== "PAGO" && dataVencStr >= hojeIso && dataVencStr <= semanaIso) {
+            sumVencSemana += valor;
+            countVencSemana += 1;
+          }
+        });
+
+        setRecebimentosHoje(sumRecebimentosHoje);
+        setQtdVencemHoje(countVencemHoje);
+        setQtdAtrasadas(countAtrasadas);
+        setTotalVencimentoSemana(sumVencSemana);
+        setQtdVencimentoSemana(countVencSemana);
+      }
+    } catch (err: any) {
+      console.error("Erro ao carregar Dashboard:", err);
+    }
+  }
+
+  useEffect(() => {
+    carregarDashboard();
+  }, [session, perfil]);
+
+  async function onRefresh() {
     setRefreshing(true);
-    // TODO: Integrar Supabase (Recarregar KPIs do banco)
-    setTimeout(() => setRefreshing(false), 1000);
+    await carregarDashboard();
+    setRefreshing(false);
+  }
+
+  function navegarPara(tela: string) {
+    if (navigation && typeof navigation.navigate === "function") {
+      navigation.navigate(tela);
+    }
   }
 
   return (
@@ -35,224 +143,129 @@ export function DashboardScreen() {
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#1E3A8A"]} />}
       >
-        {/* Banner de Alternância Rápida de Visão (Admin x Operador) */}
-        <View style={styles.toggleContextoContainer}>
-          <Text style={styles.toggleContextoLabel}>Alternar Visão de Perfil:</Text>
-          <View style={styles.toggleButtonsGroup}>
-            <TouchableOpacity
-              style={[styles.toggleBtn, isAdmin && styles.toggleBtnAtivo]}
-              onPress={() => setRoleSimulada("ADMIN")}
-            >
-              <Text style={[styles.toggleBtnText, isAdmin && styles.toggleBtnTextAtivo]}>
-                Visão Admin (Matriz)
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.toggleBtn, !isAdmin && styles.toggleBtnAtivo]}
-              onPress={() => setRoleSimulada("OPERADOR")}
-            >
-              <Text style={[styles.toggleBtnText, !isAdmin && styles.toggleBtnTextAtivo]}>
-                Visão Vendedor (Filial)
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* User Greeting & Context Badge */}
+        {/* Header Card de Saudação */}
         <View style={styles.headerUser}>
-          <View>
+          <View style={styles.headerUserLeft}>
             <Text style={styles.greetingTitle}>
-              Olá, {perfil?.nome ?? (isAdmin ? "Adriano (Admin)" : "Vendedor Carlos")}
+              Olá, {perfil?.nome ?? "Usuário"}
             </Text>
             <Text style={styles.greetingSub}>
-              {isAdmin
-                ? "Empresa X — Gestão Geral da Matriz"
-                : "Filial Y — Sua Carteira de Clientes"}
+              Painel Geral de Controle
+            </Text>
+            <View style={styles.badgeSingleUser}>
+              <Text style={styles.badgeSingleUserText}>
+                {perfil?.role === "ADMIN" ? "ADMINISTRADOR" : "GESTAO DIRETA"}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.headerUserRight}>
+            <TouchableOpacity
+              style={styles.btnLogout}
+              onPress={handleSair}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.btnLogoutText}>Sair 🚪</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* CARDS DE RESUMO DA OPERAÇÃO */}
+        <Text style={styles.sectionTitle}>Resumo da Operação</Text>
+        <View style={styles.kpiGrid}>
+          {/* Card Total Emprestado */}
+          <View style={[styles.kpiCard, styles.kpiCardPrimary]}>
+            <Text style={styles.kpiCardLabelLight}>TOTAL EMPRESTADO</Text>
+            <Text style={styles.kpiCardValueLight}>
+              R$ {totalEmprestado.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </Text>
+            <Text style={styles.kpiCardSubLight}>Carteira ativa no banco</Text>
+          </View>
+
+          {/* Card Recebimentos de Hoje */}
+          <View style={styles.kpiCard}>
+            <Text style={styles.kpiCardLabel}>RECEBIMENTOS DE HOJE</Text>
+            <Text style={styles.kpiCardValueSuccess}>
+              R$ {recebimentosHoje.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </Text>
+            <Text style={styles.kpiCardSub}>
+              {qtdVencemHoje} {qtdVencemHoje === 1 ? "parcela a vencer hoje" : "parcelas a vencer hoje"}
             </Text>
           </View>
-          <View style={[styles.badgeRole, isAdmin ? styles.badgeAdmin : styles.badgeOperador]}>
-            <Text style={[styles.badgeRoleText, isAdmin ? styles.badgeAdminText : styles.badgeOperadorText]}>
-              {isAdmin ? "MATRIZ (ADMIN)" : "FILIAL Y (OPERADOR)"}
+
+          {/* Card Inadimplência */}
+          <View style={styles.kpiCard}>
+            <Text style={styles.kpiCardLabel}>INADIMPLÊNCIA</Text>
+            <Text style={styles.kpiCardValueDanger}>
+              {qtdAtrasadas} {qtdAtrasadas === 1 ? "título" : "títulos"}
+            </Text>
+            <Text style={styles.kpiCardSubDanger}>
+              🔴 {qtdAtrasadas} {qtdAtrasadas === 1 ? "parcela em atraso" : "parcelas em atraso"}
             </Text>
           </View>
         </View>
 
-        {/* RENDERIZAÇÃO CONDICIONAL COM BASE NA ROLE */}
-        {isAdmin ? <DashboardAdminView /> : <DashboardOperadorView />}
+        {/* PROJEÇÃO DE VENCIMENTOS DA SEMANA */}
+        <View style={styles.cardBox}>
+          <Text style={styles.cardBoxTitle}>Vencimentos da Semana</Text>
+          <Text style={styles.cardBoxSub}>Previsão de entradas nos próximos 7 dias</Text>
+
+          <View style={styles.vencimentoRowGroup}>
+            <View style={styles.vencimentoStatBox}>
+              <Text style={styles.vencimentoStatLabel}>Total Previsto</Text>
+              <Text style={styles.vencimentoStatValor}>
+                R$ {totalVencimentoSemana.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </Text>
+            </View>
+            <View style={styles.vencimentoStatBox}>
+              <Text style={styles.vencimentoStatLabel}>Parcelas</Text>
+              <Text style={styles.vencimentoStatValor}>
+                {qtdVencimentoSemana} {qtdVencimentoSemana === 1 ? "Título" : "Títulos"}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* GRID DE AÇÕES RÁPIDAS */}
+        <Text style={[styles.sectionTitle, { marginTop: 8 }]}>Ações Rápidas</Text>
+        <View style={styles.acoesGrid}>
+          <TouchableOpacity
+            style={styles.btnAcaoRapida}
+            activeOpacity={0.7}
+            onPress={() => navegarPara("EmprestimosStack")}
+          >
+            <Text style={styles.btnAcaoIcone}>⚡</Text>
+            <Text style={styles.btnAcaoTexto}>Simular Empréstimo</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.btnAcaoRapida}
+            activeOpacity={0.7}
+            onPress={() => navegarPara("ClientesStack")}
+          >
+            <Text style={styles.btnAcaoIcone}>🔍</Text>
+            <Text style={styles.btnAcaoTexto}>Consultar CPF / Trava</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.btnAcaoRapida}
+            activeOpacity={0.7}
+            onPress={() => navegarPara("Cobranca")}
+          >
+            <Text style={styles.btnAcaoIcone}>💵</Text>
+            <Text style={styles.btnAcaoTexto}>Baixar Parcelas</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.btnAcaoRapida}
+            activeOpacity={0.7}
+            onPress={() => navegarPara("ClientesStack")}
+          >
+            <Text style={styles.btnAcaoIcone}>👤</Text>
+            <Text style={styles.btnAcaoTexto}>Novo Cliente</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
     </SafeAreaView>
-  );
-}
-
-/* ==============================================================================
-   1. VISÃO ADMIN (EMPRESA X — MATRIZ)
-   ============================================================================== */
-function DashboardAdminView() {
-  return (
-    <View style={styles.viewContainer}>
-      <Text style={styles.sectionHeaderTitle}>Painel Consolidado do Grupo</Text>
-
-      {/* Grid de KPIs Principais */}
-      <View style={styles.kpiGrid}>
-        <View style={[styles.kpiCard, styles.kpiCardPrimary]}>
-          <Text style={styles.kpiCardLabelLight}>TOTAL EMPRESTADO (GERAL)</Text>
-          <Text style={styles.kpiCardValueLight}>R$ 485.000,00</Text>
-          <Text style={styles.kpiCardSubLight}>+12.4% este mês</Text>
-        </View>
-
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiCardLabel}>RECEBIDO NO MÊS</Text>
-          <Text style={styles.kpiCardValueSuccess}>R$ 62.400,00</Text>
-          <Text style={styles.kpiCardSub}>Meta: R$ 75.000,00 (83%)</Text>
-        </View>
-
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiCardLabel}>TAXA INADIMPLÊNCIA</Text>
-          <Text style={styles.kpiCardValueDanger}>4.2%</Text>
-          <Text style={styles.kpiCardSubDanger}>🔴 18 parcelas em atraso</Text>
-        </View>
-      </View>
-
-      {/* Projeção de Recebimentos Futuros */}
-      <View style={styles.cardBox}>
-        <Text style={styles.cardBoxTitle}>Projeção de Recebimentos Futuros</Text>
-        <Text style={styles.cardBoxSub}>Estimativa de entradas nos próximos 90 dias</Text>
-
-        <View style={styles.projecaoRow}>
-          <View style={styles.projecaoItem}>
-            <Text style={styles.projecaoDias}>30 Dias</Text>
-            <Text style={styles.projecaoValor}>R$ 48.500</Text>
-            <View style={[styles.projecaoBar, { width: "100%", backgroundColor: "#2563EB" }]} />
-          </View>
-
-          <View style={styles.projecaoItem}>
-            <Text style={styles.projecaoDias}>60 Dias</Text>
-            <Text style={styles.projecaoValor}>R$ 42.100</Text>
-            <View style={[styles.projecaoBar, { width: "85%", backgroundColor: "#3B82F6" }]} />
-          </View>
-
-          <View style={styles.projecaoItem}>
-            <Text style={styles.projecaoDias}>90 Dias</Text>
-            <Text style={styles.projecaoValor}>R$ 38.900</Text>
-            <View style={[styles.projecaoBar, { width: "75%", backgroundColor: "#60A5FA" }]} />
-          </View>
-        </View>
-      </View>
-
-      {/* Comparativo de Desempenho por Filial */}
-      <View style={styles.cardBox}>
-        <Text style={styles.cardBoxTitle}>Comparativo por Filial / Unidade</Text>
-        <Text style={styles.cardBoxSub}>Desempenho da carteira ativa por vendedor</Text>
-
-        {/* Filial Y */}
-        <View style={styles.filialRowItem}>
-          <View style={styles.filialInfo}>
-            <Text style={styles.filialNome}>Filial Y — Vendedor Carlos</Text>
-            <Text style={styles.filialMeta}>Emprestado: R$ 180.000 • 42 Contratos</Text>
-          </View>
-          <View style={styles.filialStat}>
-            <Text style={styles.filialStatValor}>R$ 24.500/mês</Text>
-            <Text style={styles.badgeStatusOk}>2.1% inad. 🟢</Text>
-          </View>
-        </View>
-
-        {/* Filial Z */}
-        <View style={styles.filialRowItem}>
-          <View style={styles.filialInfo}>
-            <Text style={styles.filialNome}>Filial Z — Vendedor Marcos</Text>
-            <Text style={styles.filialMeta}>Emprestado: R$ 145.000 • 31 Contratos</Text>
-          </View>
-          <View style={styles.filialStat}>
-            <Text style={styles.filialStatValor}>R$ 19.200/mês</Text>
-            <Text style={styles.badgeStatusWarn}>4.8% inad. 🟡</Text>
-          </View>
-        </View>
-
-        {/* Filial W */}
-        <View style={[styles.filialRowItem, { borderBottomWidth: 0 }]}>
-          <View style={styles.filialInfo}>
-            <Text style={styles.filialNome}>Filial W — Vendedora Ana</Text>
-            <Text style={styles.filialMeta}>Emprestado: R$ 160.000 • 35 Contratos</Text>
-          </View>
-          <View style={styles.filialStat}>
-            <Text style={styles.filialStatValor}>R$ 18.700/mês</Text>
-            <Text style={styles.badgeStatusDanger}>6.5% inad. 🔴</Text>
-          </View>
-        </View>
-      </View>
-    </View>
-  );
-}
-
-/* ==============================================================================
-   2. VISÃO VENDEDOR / OPERADOR (FILIAL Y)
-   ============================================================================== */
-function DashboardOperadorView() {
-  return (
-    <View style={styles.viewContainer}>
-      <Text style={styles.sectionHeaderTitle}>Resumo da Minha Carteira</Text>
-
-      {/* Meta Individual */}
-      <View style={styles.metaCard}>
-        <View style={styles.metaHeader}>
-          <Text style={styles.metaTitle}>Sua Meta Mensal (Filial Y)</Text>
-          <Text style={styles.metaPorcentagem}>75% Concluído</Text>
-        </View>
-        <View style={styles.progressTrack}>
-          <View style={[styles.progressBarFill, { width: "75%" }]} />
-        </View>
-        <View style={styles.metaValuesRow}>
-          <Text style={styles.metaRealizado}>Realizado: R$ 45.000,00</Text>
-          <Text style={styles.metaTotal}>Meta: R$ 60.000,00</Text>
-        </View>
-      </View>
-
-      {/* Cards da Carteira do Operador */}
-      <View style={styles.kpiGrid}>
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiCardLabel}>EMPRÉSTIMOS ATIVOS</Text>
-          <Text style={styles.kpiCardValuePrimary}>28</Text>
-          <Text style={styles.kpiCardSub}>Clientes em dia</Text>
-        </View>
-
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiCardLabel}>VENCEM HOJE</Text>
-          <Text style={styles.kpiCardValueDanger}>3 Parcelas</Text>
-          <Text style={styles.kpiCardSubDanger}>🔴 R$ 1.450,00 pendentes</Text>
-        </View>
-
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiCardLabel}>VENCEM NA SEMANA</Text>
-          <Text style={styles.kpiCardValueWarning}>12 Parcelas</Text>
-          <Text style={styles.kpiCardSub}>R$ 5.800,00 previstos</Text>
-        </View>
-      </View>
-
-      {/* Ações Rápidas do Operador */}
-      <Text style={styles.cardBoxTitle}>Ações Rápidas</Text>
-      <View style={styles.acoesGrid}>
-        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
-          <Text style={styles.btnAcaoIcone}>⚡</Text>
-          <Text style={styles.btnAcaoTexto}>Simular Empréstimo</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
-          <Text style={styles.btnAcaoIcone}>🔍</Text>
-          <Text style={styles.btnAcaoTexto}>Consultar CPF / Trava</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
-          <Text style={styles.btnAcaoIcone}>💵</Text>
-          <Text style={styles.btnAcaoTexto}>Baixar Parcelas</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.btnAcaoRapida} activeOpacity={0.7}>
-          <Text style={styles.btnAcaoIcone}>👤</Text>
-          <Text style={styles.btnAcaoTexto}>Novo Cliente</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
   );
 }
 
@@ -264,48 +277,31 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     paddingBottom: 32,
-  },
-  toggleContextoContainer: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  toggleContextoLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#64748B",
-    marginBottom: 8,
-  },
-  toggleButtonsGroup: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  toggleBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: "#F1F5F9",
-    alignItems: "center",
-  },
-  toggleBtnAtivo: {
-    backgroundColor: "#1E3A8A",
-  },
-  toggleBtnText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#475569",
-  },
-  toggleBtnTextAtivo: {
-    color: "#FFFFFF",
+    gap: 16,
   },
   headerUser: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 20,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    marginBottom: 4,
+  },
+  headerUserLeft: {
+    flex: 1,
+    gap: 4,
+  },
+  headerUserRight: {
+    justifyContent: "center",
+    alignItems: "flex-end",
   },
   greetingTitle: {
     fontSize: 20,
@@ -313,35 +309,36 @@ const styles = StyleSheet.create({
     color: "#0F172A",
   },
   greetingSub: {
-    fontSize: 13,
+    fontSize: 12,
     color: "#64748B",
-    marginTop: 2,
   },
-  badgeRole: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  badgeAdmin: {
+  badgeSingleUser: {
     backgroundColor: "#DBEAFE",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+    alignSelf: "flex-start",
+    marginTop: 4,
   },
-  badgeOperador: {
-    backgroundColor: "#E0E7FF",
-  },
-  badgeRoleText: {
-    fontSize: 11,
+  badgeSingleUserText: {
+    fontSize: 10,
     fontWeight: "800",
-  },
-  badgeAdminText: {
     color: "#1E40AF",
   },
-  badgeOperadorText: {
-    color: "#3730A3",
+  btnLogout: {
+    backgroundColor: "#FEE2E2",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#FCA5A5",
   },
-  viewContainer: {
-    gap: 16,
+  btnLogoutText: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#DC2626",
   },
-  sectionHeaderTitle: {
+  sectionTitle: {
     fontSize: 16,
     fontWeight: "700",
     color: "#1E293B",
@@ -393,12 +390,6 @@ const styles = StyleSheet.create({
     color: "#BFDBFE",
     marginTop: 4,
   },
-  kpiCardValuePrimary: {
-    fontSize: 24,
-    fontWeight: "800",
-    color: "#1E3A8A",
-    marginTop: 6,
-  },
   kpiCardValueSuccess: {
     fontSize: 22,
     fontWeight: "800",
@@ -409,12 +400,6 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: "800",
     color: "#DC2626",
-    marginTop: 6,
-  },
-  kpiCardValueWarning: {
-    fontSize: 24,
-    fontWeight: "800",
-    color: "#D97706",
     marginTop: 6,
   },
   kpiCardSub: {
@@ -445,123 +430,30 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#64748B",
     marginTop: 2,
-    marginBottom: 16,
+    marginBottom: 14,
   },
-  projecaoRow: {
+  vencimentoRowGroup: {
+    flexDirection: "row",
     gap: 12,
   },
-  projecaoItem: {
-    gap: 4,
-  },
-  projecaoDias: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#475569",
-  },
-  projecaoValor: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#1E293B",
-  },
-  projecaoBar: {
-    height: 8,
-    borderRadius: 4,
-    marginTop: 2,
-  },
-  filialRowItem: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F1F5F9",
-  },
-  filialInfo: {
+  vencimentoStatBox: {
     flex: 1,
-  },
-  filialNome: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#1E293B",
-  },
-  filialMeta: {
-    fontSize: 12,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  filialStat: {
-    alignItems: "flex-end",
-  },
-  filialStatValor: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#0F172A",
-  },
-  badgeStatusOk: {
-    fontSize: 11,
-    color: "#16A34A",
-    fontWeight: "700",
-    marginTop: 2,
-  },
-  badgeStatusWarn: {
-    fontSize: 11,
-    color: "#D97706",
-    fontWeight: "700",
-    marginTop: 2,
-  },
-  badgeStatusDanger: {
-    fontSize: 11,
-    color: "#DC2626",
-    fontWeight: "700",
-    marginTop: 2,
-  },
-  metaCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: "#F8FAFC",
+    borderRadius: 10,
+    padding: 12,
     borderWidth: 1,
     borderColor: "#E2E8F0",
   },
-  metaHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 10,
-  },
-  metaTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#1E293B",
-  },
-  metaPorcentagem: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: "#2563EB",
-  },
-  progressTrack: {
-    height: 10,
-    backgroundColor: "#E2E8F0",
-    borderRadius: 5,
-    overflow: "hidden",
-    marginBottom: 8,
-  },
-  progressBarFill: {
-    height: "100%",
-    backgroundColor: "#2563EB",
-    borderRadius: 5,
-  },
-  metaValuesRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-  metaRealizado: {
-    fontSize: 12,
-    color: "#16A34A",
-    fontWeight: "700",
-  },
-  metaTotal: {
-    fontSize: 12,
+  vencimentoStatLabel: {
+    fontSize: 11,
     color: "#64748B",
+    fontWeight: "600",
+  },
+  vencimentoStatValor: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: "#1E293B",
+    marginTop: 4,
   },
   acoesGrid: {
     flexDirection: "row",
@@ -577,6 +469,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E2E8F0",
     gap: 8,
+    elevation: 1,
   },
   btnAcaoIcone: {
     fontSize: 24,

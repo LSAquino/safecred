@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -11,59 +11,53 @@ import {
   Alert,
 } from "react-native";
 import { supabase } from "@/services/supabase";
+import type { Cliente, StatusClienteGrupo } from "@/types/database";
 
-export type StatusClienteGrupo = "LIBERADO" | "ATENCAO" | "BLOQUEADO";
-
-export interface ClienteMock {
-  id: string;
+export interface ResultadoPesquisaCpf {
+  id?: string;
   cpf_cnpj: string;
   nome: string;
-  telefone: string;
-  filial_origem: string;
+  telefone?: string;
   status: StatusClienteGrupo;
   detalhe_status?: string;
 }
 
-const CLIENTES_EXEMPLO: ClienteMock[] = [
-  {
-    id: "1",
-    nome: "João da Silva Sauro",
-    cpf_cnpj: "123.456.789-00",
-    telefone: "(11) 98765-4321",
-    filial_origem: "Filial Y",
-    status: "LIBERADO",
-    detalhe_status: "Sem histórico negativo em nenhuma unidade do grupo.",
-  },
-  {
-    id: "2",
-    nome: "Maria Oliveira Santos",
-    cpf_cnpj: "987.654.321-11",
-    telefone: "(11) 99988-7766",
-    filial_origem: "Filial Z",
-    status: "ATENCAO",
-    detalhe_status: "Possui 1 contrato ativo em dia na Filial Z (Restam R$ 1.200).",
-  },
-  {
-    id: "3",
-    nome: "Carlos Eduardo Costa",
-    cpf_cnpj: "456.789.012-22",
-    telefone: "(21) 97111-2233",
-    filial_origem: "Filial W",
-    status: "BLOQUEADO",
-    detalhe_status: "ALERTA: Parcela vencida há 14 dias na Filial W (Valor R$ 450,00).",
-  },
-];
-
 export function ClientesScreen({ navigation }: any) {
   const [busca, setBusca] = useState("");
   const [buscando, setBuscando] = useState(false);
-  const [resultadoPesquisaCpf, setResultadoPesquisaCpf] = useState<ClienteMock | null>(null);
+  const [resultadoPesquisaCpf, setResultadoPesquisaCpf] = useState<ResultadoPesquisaCpf | null>(null);
 
-  const [listaClientes, setListaClientes] = useState<ClienteMock[]>(CLIENTES_EXEMPLO);
+  const [listaClientes, setListaClientes] = useState<Cliente[]>([]);
+  const [carregando, setCarregando] = useState(false);
+
+  useEffect(() => {
+    async function carregarClientes() {
+      setCarregando(true);
+      try {
+        const { data, error } = await supabase
+          .from("clientes")
+          .select("*")
+          .order("criado_em", { ascending: false });
+
+        if (error) {
+          Alert.alert("Erro", "Não foi possível carregar a lista de clientes.");
+          console.error("Erro Supabase:", error);
+        } else {
+          setListaClientes(data || []);
+        }
+      } catch (err: any) {
+        console.error("Erro ao carregar clientes:", err);
+      } finally {
+        setCarregando(false);
+      }
+    }
+
+    carregarClientes();
+  }, []);
 
   async function handleBuscarCpfGlobal() {
     if (!busca.trim()) {
-      Alert.alert("Atenção", "Digite um CPF/CNPJ para realizar a checagem global.");
+      Alert.alert("Atenção", "Digite um CPF/CNPJ para realizar a checagem.");
       return;
     }
 
@@ -71,32 +65,56 @@ export function ClientesScreen({ navigation }: any) {
     setResultadoPesquisaCpf(null);
 
     try {
-      // TODO: Integrar Supabase RPC real (verificar_status_cliente / obter_status_detalhado_cliente)
-      const { data: statusRpc, error } = await (supabase.rpc as any)("obter_status_detalhado_cliente", {
+      const cpfBuscaLimpo = busca.replace(/\D/g, "");
+
+      // 1. Chamar a RPC real para obter o status detalhado
+      const { data: statusRpc, error: errorRpc } = await supabase.rpc("obter_status_detalhado_cliente", {
         p_cpf_cnpj: busca,
       });
 
-      // Simulação para o estado local caso não haja banco conectado ainda
-      const clienteEncontrado = listaClientes.find(
-        (c: ClienteMock) => c.cpf_cnpj.replace(/\D/g, "") === busca.replace(/\D/g, "")
-      );
-
-      if (clienteEncontrado) {
-        setResultadoPesquisaCpf(clienteEncontrado);
-      } else {
-        // Se for novo CPF sem cadastro, simula status LIBERADO
-        setResultadoPesquisaCpf({
-          id: "novo",
-          nome: "Novo Cliente Não Cadastrado",
-          cpf_cnpj: busca,
-          telefone: "-",
-          filial_origem: "Nenhuma",
-          status: (statusRpc as unknown as StatusClienteGrupo) || "LIBERADO",
-          detalhe_status: "CPF sem registros de inadimplência no grupo. Liberado para cadastro.",
-        });
+      if (errorRpc) {
+        Alert.alert("Erro na Consulta", errorRpc.message);
+        return;
       }
-    } catch (err) {
-      console.warn("Erro ao buscar no Supabase, usando simulação:", err);
+
+      const statusReal = (statusRpc as StatusClienteGrupo) || "LIBERADO";
+
+      // 2. Fazer SELECT id, nome FROM clientes WHERE cpf_cnpj = busca (ou limpo)
+      const { data: clienteBanco } = await supabase
+        .from("clientes")
+        .select("id, nome, cpf_cnpj, telefone")
+        .or(`cpf_cnpj.eq.${busca},cpf_cnpj.eq.${cpfBuscaLimpo}`)
+        .maybeSingle();
+
+      let nomeExibicao = "";
+      if (clienteBanco?.nome) {
+        nomeExibicao = clienteBanco.nome;
+      } else {
+        const clienteEncontrado = listaClientes.find(
+          (c) => c.cpf_cnpj.replace(/\D/g, "") === cpfBuscaLimpo
+        );
+        nomeExibicao = clienteEncontrado ? clienteEncontrado.nome : `CPF: ${busca} (Não Cadastrado)`;
+      }
+
+      let detalhe = "";
+      if (statusReal === "LIBERADO") {
+        detalhe = "CPF sem registros de inadimplência. Liberado para cadastro / novo empréstimo.";
+      } else if (statusReal === "ATENCAO") {
+        detalhe = "Possui contrato ativo em andamento no sistema.";
+      } else if (statusReal === "BLOQUEADO") {
+        detalhe = "ALERTA: Cliente com parcela em atraso / inadimplente.";
+      }
+
+      setResultadoPesquisaCpf({
+        id: clienteBanco?.id,
+        cpf_cnpj: busca,
+        nome: nomeExibicao,
+        telefone: clienteBanco?.telefone || "-",
+        status: statusReal,
+        detalhe_status: detalhe,
+      });
+    } catch (err: any) {
+      Alert.alert("Erro", err.message || "Não foi possível realizar a consulta do CPF.");
     } finally {
       setBuscando(false);
     }
@@ -117,7 +135,7 @@ export function ClientesScreen({ navigation }: any) {
         <View style={styles.headerRow}>
           <View>
             <Text style={styles.tituloPagina}>Gestão de Clientes</Text>
-            <Text style={styles.subtituloPagina}>Consulta preventiva & Trava global</Text>
+            <Text style={styles.subtituloPagina}>Consulta preventiva & Trava CPF</Text>
           </View>
           <TouchableOpacity
             style={styles.btnNovoCliente}
@@ -128,9 +146,9 @@ export function ClientesScreen({ navigation }: any) {
           </TouchableOpacity>
         </View>
 
-        {/* MÓDULO 1: TRAVA PREVENTIVA GLOBAL POR CPF/CNPJ */}
+        {/* MÓDULO 1: TRAVA PREVENTIVA ANTI-INADIMPLÊNCIA POR CPF/CNPJ */}
         <View style={styles.boxBuscaGlobal}>
-          <Text style={styles.boxBuscaTitle}>🔍 Trava Anti-Inadimplência (Cruzada)</Text>
+          <Text style={styles.boxBuscaTitle}>🔍 Trava Anti-Inadimplência (CPF)</Text>
           <Text style={styles.boxBuscaSub}>
             Pesquise o CPF antes de conceder um novo empréstimo.
           </Text>
@@ -157,7 +175,7 @@ export function ClientesScreen({ navigation }: any) {
             </TouchableOpacity>
           </View>
 
-          {/* ALERTA VISUAL INSTANTÂNEO SEGUNDO AS REGRAS DO PROJETO */}
+          {/* ALERTA VISUAL INSTANTÂNEO DE STATUS DO CPF */}
           {resultadoPesquisaCpf && (
             <View
               style={[
@@ -204,62 +222,43 @@ export function ClientesScreen({ navigation }: any) {
         {/* MÓDULO 2: LISTAGEM GERAL DE CLIENTES */}
         <Text style={styles.sectionTitle}>Carteira de Clientes</Text>
 
-        <FlatList
-          data={listaClientes}
-          keyExtractor={(item: ClienteMock) => item.id}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }: { item: ClienteMock }) => (
-            <View style={styles.clienteCard}>
-              <View style={styles.clienteCardHeader}>
-                <View style={styles.clienteInfoMain}>
-                  <Text style={styles.clienteNome}>{item.nome}</Text>
-                  <Text style={styles.clienteSubInfo}>
-                    CPF: {item.cpf_cnpj} • {item.filial_origem}
-                  </Text>
+        {carregando && listaClientes.length === 0 ? (
+          <ActivityIndicator size="large" color="#1E3A8A" style={{ marginTop: 20 }} />
+        ) : (
+          <FlatList
+            data={listaClientes}
+            keyExtractor={(item: Cliente) => item.id}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.listContent}
+            renderItem={({ item }: { item: Cliente }) => (
+              <View style={styles.clienteCard}>
+                <View style={styles.clienteCardHeader}>
+                  <View style={styles.clienteInfoMain}>
+                    <Text style={styles.clienteNome}>{item.nome}</Text>
+                    <Text style={styles.clienteSubInfo}>
+                      CPF: {item.cpf_cnpj}
+                    </Text>
+                  </View>
                 </View>
 
-                {/* Badge Visual de Status */}
-                <View
-                  style={[
-                    styles.badgeStatus,
-                    item.status === "LIBERADO" && styles.badgeLiberado,
-                    item.status === "ATENCAO" && styles.badgeAtenção,
-                    item.status === "BLOQUEADO" && styles.badgeBloqueado,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.badgeStatusText,
-                      item.status === "LIBERADO" && styles.textLiberado,
-                      item.status === "ATENCAO" && styles.textAtenção,
-                      item.status === "BLOQUEADO" && styles.textBloqueado,
-                    ]}
+                <View style={styles.clienteCardFooter}>
+                  <Text style={styles.clienteTelefone}>📞 {item.telefone || "Não informado"}</Text>
+                  <TouchableOpacity
+                    style={styles.btnFichaDetalhes}
+                    onPress={() =>
+                      Alert.alert(
+                        "Ficha do Cliente",
+                        `Exibindo histórico de ${item.nome}.\n\nTelefone: ${item.telefone || "Não informado"}\nCPF: ${item.cpf_cnpj}`
+                      )
+                    }
                   >
-                    {item.status === "LIBERADO" && "🟢 Liberado"}
-                    {item.status === "ATENCAO" && "🟡 Atenção"}
-                    {item.status === "BLOQUEADO" && "🔴 Bloqueado"}
-                  </Text>
+                    <Text style={styles.btnFichaTexto}>Ver Ficha</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
-
-              <View style={styles.clienteCardFooter}>
-                <Text style={styles.clienteTelefone}>📞 {item.telefone}</Text>
-                <TouchableOpacity
-                  style={styles.btnFichaDetalhes}
-                  onPress={() =>
-                    Alert.alert(
-                      "Ficha do Cliente",
-                      `Exibindo histórico de ${item.nome}.\n\nTelefone: ${item.telefone}\nUnidade: ${item.filial_origem}\n\nHistorico: 03 Empréstimos quitados com sucesso.`
-                    )
-                  }
-                >
-                  <Text style={styles.btnFichaTexto}>Ver Ficha</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-        />
+            )}
+          />
+        )}
       </View>
     </SafeAreaView>
   );
